@@ -225,9 +225,9 @@ function closedBorders(p: Puzzle, state: LogicState, need: Int8Array): Set<numbe
 }
 
 /** Everything the rules can conclude from a state (each deduction is new). */
-/** Where Checkerboard balance and Number crossings look for areas to check. */
-export type AreaSource = 'cuts' | 'cuts3' | 'rects' | 'rooms' | 'chains';
-export const AREA_SOURCES: AreaSource[] = ['cuts', 'cuts3', 'rects', 'rooms', 'chains'];
+/** Where Checkerboard balance looks for areas to check. */
+export type AreaSource = 'mincut' | 'cuts' | 'cuts3' | 'rects' | 'rooms' | 'chains';
+export const AREA_SOURCES: AreaSource[] = ['mincut', 'cuts', 'cuts3', 'rects', 'rooms', 'chains'];
 
 export interface LogicOptions {
   /** Only use Checkerboard balance on areas of at most this many tiles. */
@@ -1270,6 +1270,165 @@ function threeBorderCuts(p: Puzzle, cells: number[], edges: number[], adj: numbe
 }
 
 const MAX_CUTS = 4000;
+/**
+ * Areas whose tiles of one colour have only one border out between them, found with a matching
+ * (a min cut), each passed to `visit` (which may stop the search by returning a contradiction).
+ *
+ * Take a border e from tile x to tile y, and a group of tiles of x's colour, x among them, with
+ * as many neighbours (not counting y across e) as tiles. The group and those neighbours make an
+ * area with as many shaded tiles as white, and if y is outside it, e is the only border out of
+ * it from a tile of x's colour. Checkerboard balance then says the path uses e (and crosses
+ * into the area on the other colour exactly once).
+ *
+ * The smallest such group comes from a maximum matching of the tiles without e (Hall's
+ * theorem): grow from x, a tile of x's colour bringing in all its neighbours and a tile of the
+ * other colour its partner. Reaching a tile with no partner means there's no such group;
+ * reaching y, that e isn't a way out. One matching of the whole board serves every border:
+ * without a border its ends aren't partners across, it stays maximum; for one they are, unpair
+ * them and look for a new partner for one end, then the other, and undo afterwards.
+ *
+ * This needs every tile to have a partner, as the tiles of a loop do; a path's don't (on a board
+ * with an odd number of tiles, one is always left out, and which one is chance). So the path is
+ * closed into a loop through made-up tiles off the board: one joined to both ends when they are
+ * the same colour, or two joined to each other, one beside each end, when they aren't. A path end
+ * then has a way out through a made-up tile, as Checkerboard balance counts it. The areas passed
+ * on are their real tiles (any area is safe to try: `visit` works out what really follows).
+ */
+function oneExitAreas(
+  p: Puzzle,
+  cells: number[],
+  edges: number[],
+  adj: number[][],
+  other: (e: number, c: number) => number,
+  limit: number,
+  visit: (area: number[]) => Contradiction | null,
+): Contradiction | null {
+  const n = cellCount(p);
+  // Tiles n and n + 1 are the made-up ones; borders from edgeCount(p) on are made-up ones.
+  const total = n + 2;
+  const shaded = new Uint8Array(total);
+  for (let c = 0; c < n; c++) shaded[c] = (Math.floor(c / p.w) + (c % p.w)) % 2;
+  // Neighbour lists, built once: each neighbour with the border to it.
+  const nbr: number[][] = Array.from({ length: total }, () => []);
+  const via: number[][] = Array.from({ length: total }, () => []);
+  for (const c of cells) {
+    for (const e of adj[c]) {
+      nbr[c].push(other(e, c));
+      via[c].push(e);
+    }
+  }
+  const borders: [number, number, number][] = edges.map((e) => [e, ...edgeCells(p, e)] as [number, number, number]);
+  let made = edgeCount(p);
+  const link = (a: number, b: number) => {
+    nbr[a].push(b);
+    via[a].push(made);
+    nbr[b].push(a);
+    via[b].push(made);
+    borders.push([made++, a, b]);
+  };
+  const inPlay = new Set(cells);
+  const ends = endpointCells(p).filter((c) => inPlay.has(c)).slice(0, 2);
+  if (ends.length === 1 || (ends.length === 2 && shaded[ends[0]] === shaded[ends[1]])) {
+    shaded[n] = 1 - shaded[ends[0]];
+    for (const c of ends) link(c, n);
+  } else if (ends.length === 2) {
+    shaded[n] = 1 - shaded[ends[0]];
+    shaded[n + 1] = 1 - shaded[ends[1]];
+    link(ends[0], n);
+    link(ends[1], n + 1);
+    link(n, n + 1);
+  }
+
+  const partner = new Int32Array(total).fill(-1);
+  // Changes to `partner` (tile, old partner), to undo them.
+  const undo: number[] = [];
+  const pair = (a: number, b: number) => {
+    undo.push(a, partner[a]);
+    partner[a] = b;
+  };
+  // Augmenting paths (each search marks the tiles it tried with a fresh stamp), skipping `skip`.
+  const tried = new Int32Array(total);
+  let stamp = 0;
+  let skip = -1;
+  const augment = (t: number): boolean => {
+    const ns = nbr[t];
+    for (let i = 0; i < ns.length; i++) {
+      if (via[t][i] === skip) continue;
+      const m = ns[i];
+      if (tried[m] === stamp) continue;
+      tried[m] = stamp;
+      if (partner[m] < 0 || augment(partner[m])) {
+        pair(t, m);
+        pair(m, t);
+        return true;
+      }
+    }
+    return false;
+  };
+  for (let c = 0; c < total; c++) {
+    if (!shaded[c] || partner[c] >= 0 || !nbr[c].length) continue;
+    stamp++;
+    augment(c);
+  }
+  undo.length = 0;
+
+  const inArea = new Int32Array(total);
+  let mark = 0;
+  const checked = new Set<string>();
+  for (const [e, a, b] of borders) {
+    skip = e;
+    if (partner[a] === b) {
+      pair(a, -1);
+      pair(b, -1);
+      stamp++;
+      if (!augment(a)) {
+        stamp++;
+        augment(b);
+      }
+    }
+    for (const [x, y] of [
+      [a, b],
+      [b, a],
+    ]) {
+      if (partner[x] < 0) continue;
+      mark++;
+      inArea[x] = mark;
+      const area = [x];
+      let real = x < n ? 1 : 0;
+      let ok = true;
+      const add = (m: number) => {
+        if (inArea[m] === mark) return;
+        inArea[m] = mark;
+        area.push(m);
+        if (m < n) real++;
+      };
+      for (let i = 0; i < area.length && ok; i++) {
+        const t = area[i];
+        if (shaded[t] === shaded[x]) {
+          const ns = nbr[t];
+          for (let j = 0; j < ns.length; j++) {
+            if (via[t][j] === e) continue;
+            if (ns[j] === y) ok = false;
+            else add(ns[j]);
+          }
+        } else if (partner[t] < 0) ok = false;
+        else add(partner[t]);
+        if (real > limit) ok = false;
+      }
+      if (!ok || real < 2) continue;
+      const tiles = area.filter((t) => t < n);
+      const key = tiles.sort((u, v) => u - v).join(',');
+      if (checked.has(key)) continue;
+      checked.add(key);
+      const bad = visit(tiles);
+      if (bad) return bad;
+    }
+    for (let i = undo.length - 2; i >= 0; i -= 2) partner[undo[i]] = undo[i + 1];
+    undo.length = 0;
+  }
+  return null;
+}
+
 /** Boards up to this many tiles have Checkerboard balance tried on every rectangle. */
 const SMALL_BOARD = 100;
 /** On bigger boards, rectangles up to this many tiles (and full-width or full-height strips). */
@@ -1497,6 +1656,15 @@ function areaRules(
 
   /** Try the area rules that look at a whole area. */
   const checkArea = (area: number[]): Contradiction | null => (colours.size ? balance(area) : null);
+
+  // Checkerboard balance tries first the areas whose tiles of one colour have only one border
+  // out between them.
+  if (use.has('mincut') && enabled.has('balance')) {
+    // Areas Checkerboard balance can't use (see `balance`) stop the search early.
+    const limit = Math.min(balanceMaxArea, cells.length - 1, Math.floor((p.w * p.h - 1) / 2));
+    const bad = oneExitAreas(p, cells, edges, adj, other, limit, checkArea);
+    if (bad) return bad;
+  }
 
   // Cuts of one or two borders.
   const bridges0 = bridges(n, cells, adj, other, -1);

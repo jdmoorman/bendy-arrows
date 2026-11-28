@@ -21,7 +21,10 @@ export interface Wish {
   note: string;
 }
 
-export const WISHES: Wish[] = [
+export const WISHES: Wish[] = [];
+
+/** Wishes the rules now grant, kept as a record (and as regression tests). */
+export const DONE: Wish[] = [
   {
     name: 'Path 8×8 · walls: a notched L of 16 tiles in the bottom right',
     code: 'BjnnPYQ_zNxQygMZzOgA',
@@ -31,9 +34,7 @@ export const WISHES: Wish[] = [
       'Checkerboard balance on rows 4-5 cols 7-8 plus rows 6-8 cols 5-8: 8 shaded and 8 white tiles, ' +
       'and the only open border into a shaded tile is the one left of 8,5. Rooms never grow into it: ' +
       'tile 5,6 sits in the notch of the L and is always the cheapest tile to add. It has 5 exits, ' +
-      'all fixed by walls, so a search for areas cut off by 4-5 borders would find it.',
+      'all fixed by walls, so a search for areas cut off by 4-5 borders would find it. ' +
+      'Granted by the min-cut areas (one way out on one colour).',
   },
 ];
-
-/** Wishes the rules now grant, kept as a record (and as regression tests). */
-export const DONE: Wish[] = [];

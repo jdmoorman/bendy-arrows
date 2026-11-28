@@ -1580,6 +1580,7 @@ export class EditorView {
  */
 /** What each source of areas is called in the rules sheet, and what it means. */
 const AREA_SOURCE_TEXT: Record<AreaSource, [string, string]> = {
+  mincut: ['One way out on one colour', 'For each border, the smallest area beside it with as many shaded tiles as white whose tiles of one colour leave it only through that border (found with a min cut).'],
   cuts: ['Cut off by one or two borders', 'Areas joined to the rest of the board by only one or two open borders.'],
   cuts3: ['Cut off by three borders', 'Areas joined to the rest of the board by exactly three open borders (on boards of up to 100 tiles). Slow to find, so only used when nothing else applies.'],
   rects: ['Rectangles', 'Every rectangle of tiles (on boards over 100 tiles, those of up to 24 tiles, plus strips running all the way across).'],
