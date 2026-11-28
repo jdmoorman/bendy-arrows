@@ -28,7 +28,7 @@ import {
 } from './model';
 import { CELL, padFor, renderBoard } from './render';
 import { missingEnds } from './rules';
-import { ADVANCED_RULES, ALL_RULES, applyStep, logicContradiction, AREA_SOURCES, BASIC_RULES, findHint, findStrokeHint, IMBALANCE_RULE, RULES, runLogic, TRIAL_RULE, runStroke, strokeFrom, type AreaSource, type LogicCheck, type LogicOptions, type LogicState, type RuleId, type RuleInfo } from './logic';
+import { ADVANCED_RULES, ALL_RULES, applyStep, logicContradiction, AREA_SOURCES, BASIC_RULES, findHint, findStrokeHint, RULES, runLogic, TRIAL_RULE, runStroke, strokeFrom, type AreaSource, type LogicCheck, type LogicOptions, type LogicState, type RuleId, type RuleInfo } from './logic';
 import type { LogicReply, LogicRequest } from './logic.worker';
 import { Storage } from './storage';
 import { openSheet } from './ui';
@@ -492,7 +492,7 @@ export class EditorView {
     this.logicFresh = new Set([...d.segments, ...d.xs]);
     this.logicFocus = new Set(d.cells ?? [d.cell]);
     this.logicSteps++;
-    const label = [...RULES, IMBALANCE_RULE, TRIAL_RULE].find((r) => r.id === d.rule)?.label ?? d.rule;
+    const label = [...RULES, TRIAL_RULE].find((r) => r.id === d.rule)?.label ?? d.rule;
     this.logicNote = `Step ${this.logicSteps} · ${label}`;
     this.render();
   }
@@ -846,7 +846,7 @@ export class EditorView {
     const save = () => {
       this.storage.saveLogicRules({
         enabled: [...this.logicRules],
-        known: [...ALL_RULES, IMBALANCE_RULE.id, TRIAL_RULE.id],
+        known: [...ALL_RULES, TRIAL_RULE.id],
         autoGroups: [...this.autoGroups],
         // Saved as the ones switched off, so a newly added kind of area starts on.
         areaSourcesOff: AREA_SOURCES.filter((x) => !(this.logicOpts.areaSources ?? AREA_SOURCES).includes(x)),
@@ -956,8 +956,7 @@ export class EditorView {
           render();
         });
       }
-      // Checkerboard balance, with the kinds of areas it looks at (Checkerboard imbalance,
-      // below, looks at the same ones).
+      // Checkerboard balance, with the kinds of areas it looks at.
       const sources = new Set(this.logicOpts.areaSources ?? AREA_SOURCES);
       const areas: Choice[] = AREA_SOURCES.map((src) => ({
         label: AREA_SOURCE_TEXT[src][0],
@@ -971,16 +970,9 @@ export class EditorView {
       }));
       const balance = RULES.find((r) => r.id === 'balance')!;
       group('balance', balance.label, `${balance.hint} Areas: ${AREA_SOURCES.map((x) => AREA_SOURCE_TEXT[x][0].toLowerCase()).join(', ')}.`, areas, 'balance', ruleChoice(balance));
-      const im = ruleChoice(IMBALANCE_RULE);
-      switchRow(im.label, `${im.hint} Uses the same areas as Checkerboard balance.`, im.on, (on) => {
-        im.set(on);
-        save();
-        render();
-      });
-      autoRow('imbalance');
       switchRow(
         'Checkerboard rules draw lines only',
-        'Checkerboard balance and imbalance never put down X marks (as when looking for one-shots whose hints never hand the player a checkerboard X).',
+        'Checkerboard balance never puts down X marks (as when looking for one-shots whose hints never hand the player a checkerboard X).',
         !!this.logicOpts.checkerboardLinesOnly,
         (on) => {
           this.logicOpts = { ...this.logicOpts, checkerboardLinesOnly: on || undefined };
@@ -1596,10 +1588,10 @@ function loadLogicOptions(storage: Storage): LogicOptions {
   return { areaSources: sources.length < AREA_SOURCES.length ? sources : undefined, ...(saved?.checkerboardLinesOnly ? { checkerboardLinesOnly: true } : {}) };
 }
 
-type AutoGroup = 'easy' | 'balance' | 'imbalance' | 'trial';
+type AutoGroup = 'easy' | 'balance' | 'trial';
 /** The groups Auto-apply can run, each with its own switch (under its rule's). */
-const AUTO_LABELS: Record<AutoGroup, string> = { easy: 'easy rules', balance: 'Checkerboard balance', imbalance: 'Checkerboard imbalance', trial: 'One-step trial' };
-const autoGroupOf = (r: RuleId): AutoGroup => (r === 'balance' || r === 'imbalance' || r === 'trial' ? r : 'easy');
+const AUTO_LABELS: Record<AutoGroup, string> = { easy: 'easy rules', balance: 'Checkerboard balance', trial: 'One-step trial' };
+const autoGroupOf = (r: RuleId): AutoGroup => (r === 'balance' || r === 'trial' ? r : 'easy');
 
 /** The saved Auto-apply groups; an older save's single switch meant every group. */
 function loadAutoGroups(storage: Storage): Set<AutoGroup> {
@@ -1614,9 +1606,9 @@ function loadRuleChoice(storage: Storage): Set<RuleId> {
   if (!saved) return new Set(ALL_RULES);
   const known = new Set<string>(saved.known ?? BASIC_RULES);
   const on = new Set<string>(saved.enabled);
-  // Checkerboard imbalance and the one-step trial are off unless chosen.
+  // The one-step trial is off unless chosen.
   const chosen = ALL_RULES.filter((r) => on.has(r) || !known.has(r));
-  return new Set([...chosen, ...[IMBALANCE_RULE.id, TRIAL_RULE.id].filter((r) => on.has(r))]);
+  return new Set([...chosen, ...(on.has(TRIAL_RULE.id) ? [TRIAL_RULE.id] : [])]);
 }
 
 /** A link offered at the end of the message under the board. */

@@ -10,7 +10,7 @@ import { playThrough } from '../../src/suggest';
 import { outPath, record } from '../out';
 
 // Large one-shots with black tiles only, whose stroke can be finished with hints that never
-// hand the player X marks from the checkerboard rules: a Checkerboard balance (or imbalance)
+// hand the player X marks from the checkerboard rules: a Checkerboard balance
 // hint may draw lines, but a hint that's only its X marks doesn't count, and the level is
 // left out if it needs one.
 //
@@ -31,7 +31,7 @@ import { outPath, record } from '../out';
 const env = (k: string, d: number) => Number(process.env[k] ?? d);
 const RUN = env('RUN', 1);
 const EASY = ALL_RULES.filter((r) => !ADVANCED_RULES.includes(r));
-const CHECKERBOARD = new Set(['balance', 'imbalance']);
+const CHECKERBOARD = new Set(['balance']);
 
 const status = (p: Puzzle) => solve(p, { maxSolutions: 2, nodeLimit: 300_000 });
 

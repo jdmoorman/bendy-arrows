@@ -24,7 +24,7 @@ function journey(p: Puzzle): string[] | null {
     if (h.kind === 'solved') return rules;
     if (h.kind !== 'deduction') return null;
     const d = h.deduction;
-    if ((d.rule === 'balance' || d.rule === 'imbalance') && !d.segments.length) return null;
+    if (d.rule === 'balance' && !d.segments.length) return null;
     rules.push(d.rule + (d.cells ? d.cells.length : ''));
     state = { segments: new Set([...lines, ...d.segments]), xs: new Set([...state.xs, ...d.xs]) };
   }

@@ -93,18 +93,6 @@ describe('logic rules', () => {
     expect(step.segments).toEqual(expect.arrayContaining([edgeBetween(p, 1, 2), edgeBetween(p, 4, 8)]));
   });
 
-  test('checkerboard imbalance: an area with an extra white tile is entered on white tiles', () => {
-    // 3x4, ends low on the right: the top row is white, shaded, white, so the path must enter it on
-    // white tiles twice more than on shaded ones: down from both corners, never the middle.
-    const p = board(3, 4);
-    const step = logicStep(p, empty(), ['imbalance']);
-    expect(step.segments).toEqual(expect.arrayContaining([edgeBetween(p, 0, 3), edgeBetween(p, 2, 5)]));
-    expect(step.xs).toContain(edgeBetween(p, 1, 4));
-    // Checkerboard balance alone only looks at areas with as many shaded tiles as white.
-    expect(deductions(p, empty(), ['balance']).every((d) => d.rule === 'balance' && d.cells!.filter((c) => (Math.floor(c / 3) + (c % 3)) % 2).length * 2 === d.cells!.length)).toBe(true);
-    expect(ALL_RULES).not.toContain('imbalance');
-  });
-
   test('checkerboard balance: a balanced area is left on shaded and white tiles equally', () => {
     // 4x4, ends low on the right: the left column (white, shaded, white, shaded) can only be left from
     // its top (white) and bottom (shaded) tiles, so both must be used.

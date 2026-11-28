@@ -16,7 +16,6 @@ export type RuleId =
   | 'noSeal'
   | 'bottlenecks'
   | 'balance'
-  | 'imbalance'
   | 'trial';
 
 export interface RuleInfo {
@@ -57,22 +56,9 @@ export const RULES: RuleInfo[] = [
 ];
 
 /**
- * Checkerboard balance for areas with more of one colour than the other: the path crosses
- * in on the commoner colour twice as many extra times as that colour has extra tiles.
- * Hard to spot on the grid, so it is left out of RULES (and so of ALL_RULES and every
- * hint, rating and logic run); pass it explicitly to use it.
- */
-export const IMBALANCE_RULE: RuleInfo = {
-  id: 'imbalance',
-  label: 'Checkerboard imbalance',
-  hint: 'The path alternates colours, so it crosses into an area on its commoner colour twice as many extra times as that colour has extra tiles.',
-};
-
-/**
  * One-step trial: suppose a line (or an X) on a border and let the quick rules run; if that
- * breaks the puzzle, the border gets the opposite. It's trial and error, so like Checkerboard
- * imbalance it is left out of RULES (and so of ALL_RULES and classic hints, ratings and logic
- * runs); one-shot hints use it at the head before the checkerboard rules (STROKE_HINT_ORDER),
+ * breaks the puzzle, the border gets the opposite. It's trial and error, so it is left out
+ * of RULES (and so of ALL_RULES and classic hints, ratings and logic runs); one-shot hints use it at the head before the checkerboard rules (STROKE_HINT_ORDER),
  * and elsewhere it must be passed explicitly.
  */
 export const TRIAL_RULE: RuleInfo = {
@@ -241,7 +227,7 @@ export interface LogicOptions {
   threeCuts?: 'labels' | 'search';
   /** A tile to look near first: the one-step trial tries the borders closest to it first (a one-shot's head). */
   focus?: number;
-  /** Checkerboard balance and imbalance only draw lines: no X marks from them. */
+  /** Checkerboard balance only draws lines: no X marks from it. */
   checkerboardLinesOnly?: boolean;
 }
 
@@ -286,16 +272,15 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
   if (enabled.has('noSeal')) deductions.push(...sealingEdges(p, state, need, closed));
   const sources = new Set(opts.areaSources ?? AREA_SOURCES);
   const maxArea = opts.balanceMaxArea ?? Infinity;
-  const colours = colourRules(enabled);
-  if (enabled.has('bottlenecks') || colours.size) {
+  if (enabled.has('bottlenecks') || enabled.has('balance')) {
     // Areas cut off by three borders are slow to find, so they wait for the pass below.
     const found = areaRulesCached(p, state, need, closed, enabled, maxArea, new Set([...sources].filter((x) => x !== 'cuts3')));
     if ('reason' in found) return { kind: 'contradiction', ...found };
     deductions.push(...found);
   }
   // Last resort: areas cut off by three borders, only when nothing else applies.
-  if (colours.size && sources.has('cuts3') && !deductions.length) {
-    const found = areaRulesCached(p, state, need, closed, colours, maxArea, new Set<AreaSource>(['cuts3']), opts.threeCuts ?? 'labels');
+  if (enabled.has('balance') && sources.has('cuts3') && !deductions.length) {
+    const found = areaRulesCached(p, state, need, closed, new Set<RuleId>(['balance']), maxArea, new Set<AreaSource>(['cuts3']), opts.threeCuts ?? 'labels');
     if ('reason' in found) return { kind: 'contradiction', ...found };
     deductions.push(...found);
   }
@@ -304,7 +289,7 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
   if (opts.checkerboardLinesOnly) {
     for (let i = deductions.length - 1; i >= 0; i--) {
       const d = deductions[i];
-      if (d.rule !== 'balance' && d.rule !== 'imbalance') continue;
+      if (d.rule !== 'balance') continue;
       if (d.segments.length) deductions[i] = { ...d, xs: [] };
       else deductions.splice(i, 1);
     }
@@ -444,11 +429,6 @@ function trialDeduction(p: Puzzle, state: LogicState, closed: Set<number>, focus
   return null;
 }
 
-/** The checkerboard rules among those enabled. */
-function colourRules(enabled: Set<RuleId>): Set<RuleId> {
-  return new Set([...enabled].filter((r) => r === 'balance' || r === 'imbalance'));
-}
-
 /** Every deduction the rules make from a state (empty if stuck, solved or contradictory). */
 export function deductions(p: Puzzle, state: LogicState, rules: Iterable<RuleId>, opts: LogicOptions = {}): Deduction[] {
   const an = analyse(p, state, new Set(rules), opts);
@@ -506,7 +486,7 @@ function stepFrom(p: Puzzle, state: LogicState, an: Analysis): StepResult {
 const SPEED_TIERS: RuleId[][] = [
   ['continue', 'corners', 'passages', 'noLoops', 'noFinish'],
   ['noSeal'],
-  ['bottlenecks', 'balance', 'imbalance'],
+  ['bottlenecks', 'balance'],
   ['trial'],
 ];
 
@@ -556,7 +536,7 @@ export function runLogic(p: Puzzle, rules: Iterable<RuleId>, start: LogicState =
 }
 
 /** The rules outside the editor's "Easy rules" group. */
-export const ADVANCED_RULES: RuleId[] = ['balance', 'imbalance', 'trial'];
+export const ADVANCED_RULES: RuleId[] = ['balance', 'trial'];
 
 /** One hint a player needed: its rule, and for area rules how many tiles the area had. */
 export interface HintStep {
@@ -628,7 +608,7 @@ export function hintJourney(p: Puzzle, opts: LogicOptions = {}, watch?: JourneyW
     if (h.kind !== 'deduction') return { steps, outcome: 'stuck' };
     const d = h.deduction;
     // Only the area rules report a size.
-    const areaRule = d.rule === 'balance' || d.rule === 'imbalance' || d.rule === 'bottlenecks';
+    const areaRule = d.rule === 'balance' || d.rule === 'bottlenecks';
     steps.push(areaRule && d.cells ? { rule: d.rule, area: d.cells.length } : { rule: d.rule });
     state = applyStep(state, { segments: d.segments, xs: d.xs, byRule: {}, solved: false });
     watch?.(frameOf(p, 'hint', state, d));
@@ -720,10 +700,8 @@ function movePlaces(ds: Deduction[], state: LogicState): number {
 export const HINT_ORDER: RuleId[] = ['continue', 'corners', 'passages', 'noLoops', 'noFinish', 'bottlenecks', 'noSeal', 'balance'];
 /** A one-shot's hints: HINT_ORDER, with the One-step trial at the stroke's head before the checkerboard rules. */
 export const STROKE_HINT_ORDER: RuleId[] = [...HINT_ORDER.filter((r) => r !== 'balance'), 'trial', 'balance'];
-/** HINT_ORDER with Checkerboard imbalance last, used only when it is passed in explicitly. */
-const HINT_ORDER_ALL: RuleId[] = [...HINT_ORDER, 'imbalance', 'trial'];
-/** The same for a one-shot: the trial before the checkerboard rules. */
-const STROKE_HINT_ORDER_ALL: RuleId[] = [...STROKE_HINT_ORDER, 'imbalance'];
+/** HINT_ORDER with the One-step trial last, used only when it is passed in explicitly. */
+const HINT_ORDER_ALL: RuleId[] = [...HINT_ORDER, 'trial'];
 
 const TOO_MANY = 'Something is off: the highlighted tile has more lines than the path can use there.';
 const CUT_OFF_LOOP = 'Something is off: the highlighted lines close into a loop, apart from the path between the arrows.';
@@ -780,7 +758,7 @@ export function findStrokeHint(p: Puzzle, stroke: Set<number>, head: number, opt
   // The one-step trial looks at the head first: only a move there carries the stroke on.
   opts = { ...opts, focus: head };
   const allowed = new Set(rules);
-  const order = STROKE_HINT_ORDER_ALL.filter((r) => allowed.has(r));
+  const order = STROKE_HINT_ORDER.filter((r) => allowed.has(r));
   const all = analyse(p, base, new Set(order), opts);
   if (all.kind === 'contradiction') return { kind: 'mistake', cell: all.cell, cells: all.cells, fixCells: all.fixCells, reason: all.reason, text: all.hint };
   if (all.kind === 'solved') return { kind: 'solved', text: 'Every tile already has its lines.' };
@@ -902,7 +880,7 @@ export function strokeJourney(p: Puzzle, opts: LogicOptions = {}, watch?: Journe
     if (h.kind === 'solved') return { steps, outcome: 'solved' };
     if (h.kind !== 'deduction') return { steps, outcome: 'stuck' };
     const d = h.deduction;
-    const areaRule = d.rule === 'balance' || d.rule === 'imbalance' || d.rule === 'bottlenecks';
+    const areaRule = d.rule === 'balance' || d.rule === 'bottlenecks';
     steps.push(areaRule && d.cells ? { rule: d.rule, area: d.cells.length } : { rule: d.rule });
     state = { segments: new Set([...lines, ...d.segments]), xs: new Set([...state.xs, ...d.xs]) };
     watch?.(frameOf(p, 'hint', state, d));
@@ -922,7 +900,7 @@ function simplest(ds: Deduction[], order: RuleId[] = HINT_ORDER): Deduction | un
     const d = sorted[0];
     // A checkerboard area that puts down X marks gives way to one a little bigger (up to two
     // tiles more) that only draws lines: lines are easier to see and to follow.
-    if (d && (rule === 'balance' || rule === 'imbalance') && d.xs.length) {
+    if (d && rule === 'balance' && d.xs.length) {
       const lines = sorted.find((x) => !x.xs.length && x.segments.length && size(x) <= size(d) + 2);
       if (lines) return lines;
     }
@@ -1448,7 +1426,7 @@ const GROW_AREA = 30;
  */
 const areaCache = new WeakMap<Puzzle, Map<string, Deduction[] | Contradiction>>();
 const AREA_CACHE_SIZE = 4000;
-const AREA_RULES: RuleId[] = ['bottlenecks', 'balance', 'imbalance'];
+const AREA_RULES: RuleId[] = ['bottlenecks', 'balance'];
 function areaRulesCached(
   p: Puzzle,
   state: LogicState,
@@ -1552,17 +1530,16 @@ function areaRules(
    * The path must also cross at least once (twice when the count is even).
    */
   // Satisfied areas (see below), collected for chains when they're switched on.
-  const colours = colourRules(enabled);
-  const wantSatisfied = use.has('chains') && colours.size > 0;
+  const checker = enabled.has('balance');
+  const wantSatisfied = use.has('chains') && checker;
   const satisfied: { cells: number[]; lines: number[] }[] = [];
   const balance = (area: number[]): Contradiction | null => {
     // Areas of half the grid or more are too big to take in at a glance: never used.
     if (area.length < 2 || area.length >= cells.length || area.length > balanceMaxArea || 2 * area.length >= p.w * p.h) return null;
+    // Only areas with as many shaded tiles as white.
     let diff = 0;
     for (const c of area) diff += shaded(c) ? 1 : -1;
-    // Balanced areas (as many shaded tiles as white) and unbalanced ones are separate rules.
-    const rule: RuleId = diff === 0 ? 'balance' : 'imbalance';
-    if (!enabled.has(rule)) return null;
+    if (diff !== 0) return null;
     const inArea = new Set(area);
     let endS = 0;
     let endW = 0;
@@ -1586,7 +1563,7 @@ function areaRules(
         else (shaded(t) ? sOpen : wOpen).push(e);
       }
     }
-    const target = 2 * diff - endS + endW; // shaded crossings minus white crossings
+    const target = endW - endS; // shaded crossings minus white crossings
     const minCrossings = needSum % 2 ? 1 : 2;
     const sMinBalance = Math.max(sDrawn, wDrawn + target);
     const sMin = Math.max(sMinBalance, Math.ceil((minCrossings + target) / 2));
@@ -1631,31 +1608,23 @@ function areaRules(
       doing.push('never cross into its white tiles');
     }
     if (!doing.length) return null;
-    const n = Math.abs(diff);
-    const more = diff > 0 ? 'shaded' : 'white';
-    const less = diff > 0 ? 'white' : 'shaded';
-    const mix = n === 0 ? 'as many shaded tiles as white ones' : `${n} more ${more} tile${n === 1 ? '' : 's'} than ${less} ones`;
     const ends = endS + endW ? ' (a path end inside it counts as a way in)' : '';
-    const law =
-      n === 0
-        ? 'so it must cross into the area on shaded tiles exactly as often as on white tiles'
-        : `so it must cross into the area on ${more} tiles ${2 * n} more time${2 * n === 1 ? '' : 's'} than on ${less} tiles`;
     const entry =
       sMin <= sMinBalance ? '' : minCrossings === 1 ? ' It has to get into the area at least once.' : ' It has to get into the area and back out.';
     out.push({
-      rule,
+      rule: 'balance',
       cell: Math.min(...area),
       cells: [...area],
       exitTiles: exitTiles.size,
       segments: lines,
       xs,
-      why: `On the checkerboard, the highlighted area has ${mix}. The path alternates colours${ends}, ${law}.${entry} So it must ${doing.join(' and ')}.`,
+      why: `On the checkerboard, the highlighted area has as many shaded tiles as white ones. The path alternates colours${ends}, so it must cross into the area on shaded tiles exactly as often as on white tiles.${entry} So it must ${doing.join(' and ')}.`,
     });
     return null;
   };
 
   /** Try the area rules that look at a whole area. */
-  const checkArea = (area: number[]): Contradiction | null => (colours.size ? balance(area) : null);
+  const checkArea = (area: number[]): Contradiction | null => (checker ? balance(area) : null);
 
   // Checkerboard balance tries first the areas whose tiles of one colour have only one border
   // out between them.
@@ -1732,7 +1701,7 @@ function areaRules(
   // on a big one, those of up to RECT_AREA tiles plus the strips that run all the way across.
   // (Empty areas, the groups of tiles with no lines yet, were dropped: every sample that
   // needed one was also covered by a cut, rectangle or room.)
-  if (colours.size) {
+  if (checker) {
     const small = p.w * p.h <= SMALL_BOARD;
     for (let rh = 1; rh <= (use.has('rects') ? p.h : 0); rh++) {
       for (let rw = 1; rw <= p.w; rw++) {
@@ -1897,11 +1866,11 @@ function areaRules(
     // tile across that line plus one of that tile's neighbours (one shaded tile and one white,
     // so the colour difference stays the same). If the bigger area's balance draws a new line
     // out of it, keep the bigger area and repeat from there.
-    if (use.has('chains') && colours.size) {
+    if (use.has('chains') && checker) {
       const tried = new Set<string>();
       const keyOf = (a: number[]) => [...a].sort((x, y) => x - y).join(',');
       const seeds: { cells: number[]; lines: number[] }[] = out
-        .filter((d) => colours.has(d.rule) && d.cells && d.segments.length)
+        .filter((d) => d.rule === 'balance' && d.cells && d.segments.length)
         .map((d) => ({ cells: d.cells!, lines: d.segments }));
       // Satisfied areas: chains carry on from them through their drawn lines, so a chain the
       // player (or earlier steps) worked part of the way along isn't lost.
@@ -1931,7 +1900,7 @@ function areaRules(
               const bad = checkArea(bigger);
               if (bad) return bad;
               // A balance deduction's lines always cross its area's edge, so any is a new line out.
-              const fresh = out.slice(before).find((d) => colours.has(d.rule) && d.segments.length);
+              const fresh = out.slice(before).find((d) => d.rule === 'balance' && d.segments.length);
               if (fresh) {
                 next = { area: bigger, lines: fresh.segments };
                 break;
