@@ -345,58 +345,27 @@ describe('deduction areas', async () => {
 describe('area sources', async () => {
   const { deductions } = await import('../src/logic');
   const { decodePuzzle } = await import('../src/codec');
-  const { edgeBetween: between } = await import('../src/model');
   const { SAMPLES } = await import('./samples');
-  // Path 7×7 · walls: the bottom-row edge between columns 3 and 4 comes from an L-shaped room.
-  const p = decodePuzzle('BjGhLYr-SEN9QHQ');
-  const target = between(p, 6 * 7 + 2, 6 * 7 + 3);
-  const draws = (opts: object) => deductions(p, empty(), ['balance'], opts).some((d) => d.segments.includes(target));
-  test('switching off rooms loses an area only rooms find', () => {
-    expect(draws({})).toBe(true);
-    expect(draws({ areaSources: ['cuts', 'cuts3', 'rects'] })).toBe(false);
-    expect(draws({ areaSources: [] })).toBe(false);
+  test('switching them all off leaves no Checkerboard balance', () => {
+    const p = decodePuzzle('BjGhLYr-SEN9QHQ');
+    expect(deductions(p, empty(), ['balance']).length).toBeGreaterThan(0);
+    expect(deductions(p, empty(), ['balance'], { areaSources: [] }).length).toBe(0);
   });
-  test('switching off cut-off areas leaves Bottlenecks alone', () => {
+  test('switching them off leaves Bottlenecks alone', () => {
     for (const s of SAMPLES.slice(0, 15)) {
       const q = decodePuzzle(s.code);
       const all = deductions(q, empty(), ['bottlenecks']).length;
       expect(deductions(q, empty(), ['bottlenecks'], { areaSources: [] }).length, s.name).toBe(all);
     }
   });
-});
-
-describe('three-border cuts', async () => {
-  const { deductions, AREA_SOURCES } = await import('../src/logic');
-  const { decodePuzzle } = await import('../src/codec');
-  const { SAMPLES } = await import('./samples');
-  test('are only looked at when nothing else applies', () => {
-    const noCuts3 = AREA_SOURCES.filter((x) => x !== 'cuts3');
-    for (const s of SAMPLES.slice(0, 20)) {
-      const p = decodePuzzle(s.code);
-      const all = deductions(p, empty(), ALL_RULES);
-      const without = deductions(p, empty(), ALL_RULES, { areaSources: noCuts3 });
-      // Whenever anything else applies, the 3-border search adds nothing.
-      if (without.length) expect(all.length, s.name).toBe(without.length);
-    }
-  });
-});
-
-describe('three-border cuts by labels', async () => {
-  const { deductions } = await import('../src/logic');
-  const { decodePuzzle } = await import('../src/codec');
-  const { EASY_RULES } = await import('../src/generator');
-  const { SAMPLES } = await import('./samples');
-  const marks = (d: { segments: number[]; xs: number[] }) => JSON.stringify([[...d.segments].sort((a, b) => a - b), [...d.xs].sort((a, b) => a - b)]);
-  test('find the same marks as the original search', () => {
-    for (const s of SAMPLES.filter((x) => !x.group).slice(0, 8)) {
-      const p = decodePuzzle(s.code);
-      for (const state of [empty(), runToEnd(p, EASY_RULES).state]) {
-        // The search also re-finds 2-border areas; those belong to the other source.
-        const two = new Set(deductions(p, state, ['balance'], { areaSources: ['cuts'] }).map(marks));
-        const get = (threeCuts: 'labels' | 'search') =>
-          [...new Set(deductions(p, state, ['balance'], { areaSources: ['cuts3'], threeCuts }).map(marks))].filter((k) => !two.has(k)).sort();
-        expect(get('labels'), s.name).toEqual(get('search'));
-      }
+  test('two or three ways out only beat a one-way-out move by being under half (a quarter) its size', () => {
+    for (const s of SAMPLES.filter((x) => !x.group).slice(0, 20)) {
+      const q = decodePuzzle(s.code);
+      const size = (src: ('mincut' | 'mincut2' | 'mincut3')[]) => Math.min(Infinity, ...deductions(q, empty(), ['balance'], { areaSources: src }).map((d) => d.cells!.length));
+      const one = size(['mincut']);
+      const all = deductions(q, empty(), ['balance']).map((d) => d.cells!.length);
+      const fromOne = new Set(deductions(q, empty(), ['balance'], { areaSources: ['mincut'] }).map((d) => d.cells!.length));
+      for (const n of all) if (!fromOne.has(n)) expect(n, s.name).toBeLessThanOrEqual(one / 2);
     }
   });
 });

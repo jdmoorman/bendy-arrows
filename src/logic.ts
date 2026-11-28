@@ -1,5 +1,5 @@
 import { checkSolution } from './rules';
-import { cellCount, cellEdges, edgeCells, edgeCount, endpointCells, isHorizontalEdge, isOneShot, isUsableEdge, neighbors, openCells, portCell, type Puzzle } from './model';
+import { cellCount, cellEdges, edgeCells, edgeCount, endpointCells, isHorizontalEdge, isOneShot, isUsableEdge, openCells, portCell, type Puzzle } from './model';
 
 /**
  * Simple, local deduction rules for the editor's logic helper. A "step"
@@ -211,20 +211,15 @@ function closedBorders(p: Puzzle, state: LogicState, need: Int8Array): Set<numbe
 }
 
 /** Everything the rules can conclude from a state (each deduction is new). */
-/** Where Checkerboard balance looks for areas to check. */
-export type AreaSource = 'mincut' | 'cuts' | 'cuts3' | 'rects' | 'rooms' | 'chains';
-export const AREA_SOURCES: AreaSource[] = ['mincut', 'cuts', 'cuts3', 'rects', 'rooms', 'chains'];
+/** Where Checkerboard balance looks for areas to check: one, two or three ways out on one colour. */
+export type AreaSource = 'mincut' | 'mincut2' | 'mincut3';
+export const AREA_SOURCES: AreaSource[] = ['mincut', 'mincut2', 'mincut3'];
 
 export interface LogicOptions {
   /** Only use Checkerboard balance on areas of at most this many tiles. */
   balanceMaxArea?: number;
   /** Which kinds of area to check (all of them if missing). */
   areaSources?: AreaSource[];
-  /**
-   * How to find areas cut off by three borders: 'labels' (fast, the default) or the
-   * original 'search', kept to check the two agree.
-   */
-  threeCuts?: 'labels' | 'search';
   /** A tile to look near first: the one-step trial tries the borders closest to it first (a one-shot's head). */
   focus?: number;
   /** Checkerboard balance only draws lines: no X marks from it. */
@@ -273,14 +268,7 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
   const sources = new Set(opts.areaSources ?? AREA_SOURCES);
   const maxArea = opts.balanceMaxArea ?? Infinity;
   if (enabled.has('bottlenecks') || enabled.has('balance')) {
-    // Areas cut off by three borders are slow to find, so they wait for the pass below.
-    const found = areaRulesCached(p, state, need, closed, enabled, maxArea, new Set([...sources].filter((x) => x !== 'cuts3')));
-    if ('reason' in found) return { kind: 'contradiction', ...found };
-    deductions.push(...found);
-  }
-  // Last resort: areas cut off by three borders, only when nothing else applies.
-  if (enabled.has('balance') && sources.has('cuts3') && !deductions.length) {
-    const found = areaRulesCached(p, state, need, closed, new Set<RuleId>(['balance']), maxArea, new Set<AreaSource>(['cuts3']), opts.threeCuts ?? 'labels');
+    const found = areaRulesCached(p, state, need, closed, enabled, maxArea, sources, opts.focus);
     if ('reason' in found) return { kind: 'contradiction', ...found };
     deductions.push(...found);
   }
@@ -1115,7 +1103,7 @@ function earlyFinishEdges(p: Puzzle, state: LogicState, need: Int8Array, closed:
  * Bridges of the graph of open tiles and open borders (ignoring `skip`): the
  * borders whose removal splits it.
  */
-function bridges(n: number, cells: number[], adj: number[][], other: (e: number, c: number) => number, skip: number, skip2 = -1): number[] {
+function bridges(n: number, cells: number[], adj: number[][], other: (e: number, c: number) => number, skip: number): number[] {
   const disc = new Int32Array(n).fill(-1);
   const low = new Int32Array(n);
   const out: number[] = [];
@@ -1135,7 +1123,7 @@ function bridges(n: number, cells: number[], adj: number[][], other: (e: number,
       const es = adj[v];
       if (stackIdx[top] < es.length) {
         const e = es[stackIdx[top]++];
-        if (e === skip || e === skip2 || e === stackEdge[top]) continue;
+        if (e === skip || e === stackEdge[top]) continue;
         const w = other(e, v);
         if (disc[w] < 0) {
           disc[w] = low[w] = t++;
@@ -1159,95 +1147,11 @@ function bridges(n: number, cells: number[], adj: number[][], other: (e: number,
   return out;
 }
 
-/**
- * Every set of three borders that cuts the board in two, with no two of them doing so
- * already (and none a bridge), found with cycle-space labels instead of a search per pair.
- *
- * Take a spanning tree. Give each border not in the tree a random label, and each tree
- * border the XOR of the labels of the non-tree borders whose loops run over it. Every loop
- * crosses a cut an even number of times, so the labels of a cut's borders XOR to zero: a
- * bridge has label 0, a 2-cut is two equal labels, and a 3-cut is three labels that XOR to
- * zero. A chance match among non-cuts is possible (about 1 in 2^53 per pair), so the
- * caller checks each one.
- */
-function threeBorderCuts(p: Puzzle, cells: number[], edges: number[], adj: number[][], other: (e: number, c: number) => number): number[][] {
-  const n = cellCount(p);
-  // Spanning tree by breadth-first search (the board is connected by now).
-  const parentEdge = new Int32Array(n).fill(-1);
-  const seen = new Uint8Array(n);
-  const order = [cells[0]];
-  seen[cells[0]] = 1;
-  const inTree = new Set<number>();
-  for (let i = 0; i < order.length; i++) {
-    for (const e of adj[order[i]]) {
-      const m = other(e, order[i]);
-      if (seen[m]) continue;
-      seen[m] = 1;
-      parentEdge[m] = e;
-      inTree.add(e);
-      order.push(m);
-    }
-  }
-  // Labels as two halves (32 + 21 bits, so the pair fits a JS number exactly).
-  let x = 0x2545f491;
-  const rnd = () => {
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    return x >>> 0;
-  };
-  const lo = new Map<number, number>();
-  const hi = new Map<number, number>();
-  const accLo = new Uint32Array(n);
-  const accHi = new Uint32Array(n);
-  for (const e of edges) {
-    if (inTree.has(e)) continue;
-    const l = rnd();
-    const h = rnd() & 0x1fffff;
-    lo.set(e, l);
-    hi.set(e, h);
-    for (const c of edgeCells(p, e)) {
-      accLo[c] ^= l;
-      accHi[c] ^= h;
-    }
-  }
-  // Fold each tile's XOR into its parent, leaves first: what reaches a tree border is its label.
-  for (let i = order.length - 1; i > 0; i--) {
-    const v = order[i];
-    const e = parentEdge[v];
-    lo.set(e, accLo[v] >>> 0);
-    hi.set(e, accHi[v]);
-    const u = other(e, v);
-    accLo[u] ^= accLo[v];
-    accHi[u] ^= accHi[v];
-  }
-  const key = (e: number) => hi.get(e)! * 4294967296 + lo.get(e)!;
-  // Borders by label, leaving out bridges (label 0).
-  const live = edges.filter((e) => key(e) !== 0);
-  const byKey = new Map<number, number[]>();
-  live.forEach((e, i) => {
-    const k = key(e);
-    const list = byKey.get(k);
-    if (list) list.push(i);
-    else byKey.set(k, [i]);
-  });
-  const out: number[][] = [];
-  for (let i = 0; i < live.length; i++) {
-    const a = live[i];
-    for (let j = i + 1; j < live.length; j++) {
-      const b = live[j];
-      const tLo = (lo.get(a)! ^ lo.get(b)!) >>> 0;
-      const tHi = hi.get(a)! ^ hi.get(b)!;
-      if (tLo === 0 && tHi === 0) continue; // a and b already make a 2-cut
-      const ks = byKey.get(tHi * 4294967296 + tLo);
-      if (!ks) continue;
-      for (const k of ks) if (k > j) out.push([a, b, live[k]]);
-    }
-  }
-  return out;
-}
-
 const MAX_CUTS = 4000;
+/** Largest area with two ways out on one colour the min-cut search tries (see `oneExitAreas`). */
+const TWO_EXIT_AREA = 30;
+/** ...and with three. */
+const THREE_EXIT_AREA = 16;
 /**
  * Areas whose tiles of one colour have only one border out between them, found with a matching
  * (a min cut), each passed to `visit` (which may stop the search by returning a contradiction).
@@ -1271,6 +1175,13 @@ const MAX_CUTS = 4000;
  * the same colour, or two joined to each other, one beside each end, when they aren't. A path end
  * then has a way out through a made-up tile, as Checkerboard balance counts it. The areas passed
  * on are their real tiles (any area is safe to try: `visit` works out what really follows).
+ *
+ * With `ways` of 2 or 3, areas whose tiles of x's colour have a second (and third) way out
+ * instead, borders e2 (and e3): such an area is a group like the above in the board without
+ * them all, and the matching is mended for each just as for e (only among the tiles the growth
+ * from x reaches, to keep it quick). Each one tried is a border from a tile of x's colour that
+ * growth reaches. Checkerboard balance then says (when the other colour already has that many
+ * lines out) that the path uses every way out and crosses no more on the other colour.
  */
 function oneExitAreas(
   p: Puzzle,
@@ -1280,6 +1191,7 @@ function oneExitAreas(
   other: (e: number, c: number) => number,
   limit: number,
   visit: (area: number[]) => Contradiction | null,
+  ways = 1,
 ): Contradiction | null {
   const n = cellCount(p);
   // Tiles n and n + 1 are the made-up ones; borders from edgeCount(p) on are made-up ones.
@@ -1328,11 +1240,17 @@ function oneExitAreas(
   const tried = new Int32Array(total);
   let stamp = 0;
   let skip = -1;
+  // While re-pairing for an area with more ways out: its second and third borders, and the tiles allowed.
+  let skip2 = -1;
+  let skip3 = -1;
+  let within: Int32Array | null = null;
+  let withinMark = 0;
   const augment = (t: number): boolean => {
     const ns = nbr[t];
     for (let i = 0; i < ns.length; i++) {
-      if (via[t][i] === skip) continue;
+      if (via[t][i] === skip || via[t][i] === skip2 || via[t][i] === skip3) continue;
       const m = ns[i];
+      if (within && within[m] !== withinMark) continue;
       if (tried[m] === stamp) continue;
       tried[m] = stamp;
       if (partner[m] < 0 || augment(partner[m])) {
@@ -1352,7 +1270,53 @@ function oneExitAreas(
 
   const inArea = new Int32Array(total);
   let mark = 0;
+  /**
+   * The area grown from x without borders e, e2 and e3 (-1 for none), or null if it reaches y
+   * (-1 for none), a tile with no partner, or more than `max` real tiles. With `partial`, every
+   * tile it reaches, going past tiles with no partner and stopping when it gets too big.
+   */
+  const grow = (x: number, y: number, e: number, e2: number, e3: number, max: number, partial = false): number[] | null => {
+    mark++;
+    inArea[x] = mark;
+    const area = [x];
+    let real = x < n ? 1 : 0;
+    const add = (m: number) => {
+      if (inArea[m] === mark) return;
+      inArea[m] = mark;
+      area.push(m);
+      if (m < n) real++;
+    };
+    for (let i = 0; i < area.length; i++) {
+      const t = area[i];
+      if (shaded[t] === shaded[x]) {
+        const ns = nbr[t];
+        for (let j = 0; j < ns.length; j++) {
+          if (via[t][j] === e || via[t][j] === e2 || via[t][j] === e3) continue;
+          if (ns[j] === y) return null;
+          add(ns[j]);
+        }
+      } else if (partner[t] >= 0) add(partner[t]);
+      else if (!partial) return null;
+      if (real > max) return partial ? area : null;
+    }
+    return area;
+  };
+  const inReach = new Int32Array(total);
+  let reachMark = 0;
+  const rollback = (to: number) => {
+    for (let i = undo.length - 2; i >= to; i -= 2) partner[undo[i]] = undo[i + 1];
+    undo.length = to;
+  };
   const checked = new Set<string>();
+  const tryArea = (area: number[] | null): Contradiction | null => {
+    if (!area) return null;
+    const tiles = area.filter((t) => t < n);
+    if (tiles.length < 2) return null;
+    const key = tiles.sort((u, v) => u - v).join(',');
+    if (checked.has(key)) return null;
+    checked.add(key);
+    return visit(tiles);
+  };
   for (const [e, a, b] of borders) {
     skip = e;
     if (partner[a] === b) {
@@ -1368,51 +1332,71 @@ function oneExitAreas(
       [a, b],
       [b, a],
     ]) {
-      if (partner[x] < 0) continue;
-      mark++;
-      inArea[x] = mark;
-      const area = [x];
-      let real = x < n ? 1 : 0;
-      let ok = true;
-      const add = (m: number) => {
-        if (inArea[m] === mark) return;
-        inArea[m] = mark;
-        area.push(m);
-        if (m < n) real++;
-      };
-      for (let i = 0; i < area.length && ok; i++) {
-        const t = area[i];
-        if (shaded[t] === shaded[x]) {
-          const ns = nbr[t];
-          for (let j = 0; j < ns.length; j++) {
-            if (via[t][j] === e) continue;
-            if (ns[j] === y) ok = false;
-            else add(ns[j]);
-          }
-        } else if (partner[t] < 0) ok = false;
-        else add(partner[t]);
-        if (real > limit) ok = false;
+      if (ways === 1) {
+        if (partner[x] < 0) continue;
+        const bad = tryArea(grow(x, y, e, -1, -1, limit));
+        if (bad) return bad;
+        continue;
       }
-      if (!ok || real < 2) continue;
-      const tiles = area.filter((t) => t < n);
-      const key = tiles.sort((u, v) => u - v).join(',');
-      if (checked.has(key)) continue;
-      checked.add(key);
-      const bad = visit(tiles);
-      if (bad) return bad;
+      // Every tile the growth from x reaches, y too (up to twice the limit).
+      const reach = grow(x, -1, e, -1, -1, 2 * limit, true);
+      if (!reach) continue;
+      reachMark++;
+      for (const t of reach) inReach[t] = reachMark;
+      // The other ways out: borders from a tile of x's colour to one of the other, both reached.
+      const more: number[] = [];
+      for (const u of reach) {
+        if (shaded[u] !== shaded[x]) continue;
+        for (let j = 0; j < nbr[u].length; j++) {
+          const z = nbr[u][j];
+          if (via[u][j] !== e && inReach[z] === reachMark) more.push(u, z, via[u][j]);
+        }
+      }
+      // Without a border its tiles may lose their partners: pair them again among the tiles reached.
+      // (x itself may have had no partner without e alone: it gets another try.)
+      const mend = (u: number, z: number) => {
+        within = inReach;
+        withinMark = reachMark;
+        if (partner[u] === z) {
+          pair(u, -1);
+          pair(z, -1);
+          stamp++;
+          if (!augment(u)) {
+            stamp++;
+            augment(z);
+          }
+        }
+        if (partner[x] < 0) {
+          stamp++;
+          augment(x);
+        }
+        within = null;
+      };
+      for (let i = 0; i < more.length; i += 3) {
+        const base = undo.length;
+        skip2 = more[i + 2];
+        mend(more[i], more[i + 1]);
+        let bad: Contradiction | null = null;
+        if (ways === 2) bad = partner[x] >= 0 ? tryArea(grow(x, y, e, skip2, -1, limit)) : null;
+        else {
+          for (let k = i + 3; k < more.length && !bad; k += 3) {
+            const base3 = undo.length;
+            skip3 = more[k + 2];
+            mend(more[k], more[k + 1]);
+            bad = partner[x] >= 0 ? tryArea(grow(x, y, e, skip2, skip3, limit)) : null;
+            skip3 = -1;
+            rollback(base3);
+          }
+        }
+        skip2 = -1;
+        rollback(base);
+        if (bad) return bad;
+      }
     }
-    for (let i = undo.length - 2; i >= 0; i -= 2) partner[undo[i]] = undo[i + 1];
-    undo.length = 0;
+    rollback(0);
   }
   return null;
 }
-
-/** Boards up to this many tiles have Checkerboard balance tried on every rectangle. */
-const SMALL_BOARD = 100;
-/** On bigger boards, rectangles up to this many tiles (and full-width or full-height strips). */
-const RECT_AREA = 24;
-/** Largest "room" grown from a tile for Checkerboard balance. */
-const GROW_AREA = 30;
 
 /**
  * Rules about areas of the board: the borders into an area (bottlenecks),
@@ -1435,17 +1419,17 @@ function areaRulesCached(
   enabled: Set<RuleId>,
   balanceMaxArea: number,
   use: Set<AreaSource>,
-  threeCuts: 'labels' | 'search' = 'labels',
+  focus?: number,
 ): Deduction[] | Contradiction {
   let cache = areaCache.get(p);
   if (!cache) areaCache.set(p, (cache = new Map()));
   const sorted = (xs: Iterable<number | string>) => [...xs].sort().join(',');
   // (The board itself is in the key too: some callers change a puzzle in place.)
   const board = `${p.w}x${p.h}:${sorted(p.blocked)}:${sorted(p.walls)}:${p.endpoints.map((e) => e.port).join(',')}`;
-  const key = [board, AREA_RULES.filter((r) => enabled.has(r)).join(','), sorted(use), balanceMaxArea, threeCuts, sorted(state.segments), sorted(state.xs)].join('|');
+  const key = [board, AREA_RULES.filter((r) => enabled.has(r)).join(','), sorted(use), balanceMaxArea, focus ?? '', sorted(state.segments), sorted(state.xs)].join('|');
   const hit = cache.get(key);
   if (hit) return hit;
-  const found = areaRules(p, state, need, closed, enabled, balanceMaxArea, use, threeCuts);
+  const found = areaRules(p, state, need, closed, enabled, balanceMaxArea, use, focus);
   if (cache.size >= AREA_CACHE_SIZE) cache.clear();
   cache.set(key, found);
   return found;
@@ -1459,7 +1443,7 @@ function areaRules(
   enabled: Set<RuleId>,
   balanceMaxArea: number,
   use: Set<AreaSource>,
-  threeCuts: 'labels' | 'search' = 'labels',
+  focus?: number,
 ): Deduction[] | Contradiction {
   const n = cellCount(p);
   const cells = openCells(p);
@@ -1529,10 +1513,7 @@ function areaRules(
    *   (crossings into shaded tiles + shaded path ends) - (same for white) = 2 x (shaded - white tiles).
    * The path must also cross at least once (twice when the count is even).
    */
-  // Satisfied areas (see below), collected for chains when they're switched on.
   const checker = enabled.has('balance');
-  const wantSatisfied = use.has('chains') && checker;
-  const satisfied: { cells: number[]; lines: number[] }[] = [];
   const balance = (area: number[]): Contradiction | null => {
     // Areas of half the grid or more are too big to take in at a glance: never used.
     if (area.length < 2 || area.length >= cells.length || area.length > balanceMaxArea || 2 * area.length >= p.w * p.h) return null;
@@ -1552,14 +1533,12 @@ function areaRules(
     let wDrawn = 0;
     const sOpen: number[] = [];
     const wOpen: number[] = [];
-    const sLines: number[] = [];
-    const wLines: number[] = [];
     const exitTiles = new Set<number>();
     for (const t of area) {
       for (const e of adj[t]) {
         if (inArea.has(other(e, t))) continue;
         exitTiles.add(t);
-        if (state.segments.has(e)) shaded(t) ? (sDrawn++, sLines.push(e)) : (wDrawn++, wLines.push(e));
+        if (state.segments.has(e)) shaded(t) ? sDrawn++ : wDrawn++;
         else (shaded(t) ? sOpen : wOpen).push(e);
       }
     }
@@ -1568,12 +1547,6 @@ function areaRules(
     const sMinBalance = Math.max(sDrawn, wDrawn + target);
     const sMin = Math.max(sMinBalance, Math.ceil((minCrossings + target) / 2));
     const sMax = Math.min(sDrawn + sOpen.length, wDrawn + wOpen.length + target);
-    // An area whose balance needs every border into one colour, all already drawn (by anyone),
-    // is "satisfied": nothing new to say, but chains can carry on from it through those lines.
-    if (wantSatisfied && sMin <= sMax) {
-      if (!sOpen.length && sLines.length && sMin === sDrawn) satisfied.push({ cells: [...area], lines: sLines });
-      if (!wOpen.length && wLines.length && sMin - target === wDrawn) satisfied.push({ cells: [...area], lines: wLines });
-    }
     if (!sOpen.length && !wOpen.length) return null;
     if (sMin > sMax) {
       const nS = area.filter(shaded).length;
@@ -1627,12 +1600,44 @@ function areaRules(
   const checkArea = (area: number[]): Contradiction | null => (checker ? balance(area) : null);
 
   // Checkerboard balance tries first the areas whose tiles of one colour have only one border
-  // out between them.
-  if (use.has('mincut') && enabled.has('balance')) {
+  // out between them, then two, then three. Each extra way out makes an area about twice as
+  // hard to spot, so once some kind finds a move, the next only looks for areas under half the
+  // size (area x 2 for two ways out, x 4 for three, must beat the best found so far).
+  if (checker) {
     // Areas Checkerboard balance can't use (see `balance`) stop the search early.
     const limit = Math.min(balanceMaxArea, cells.length - 1, Math.floor((p.w * p.h - 1) / 2));
-    const bad = oneExitAreas(p, cells, edges, adj, other, limit, checkArea);
-    if (bad) return bad;
+    const kinds: [AreaSource, number][] = [
+      ['mincut', limit],
+      ['mincut2', Math.min(limit, TWO_EXIT_AREA)],
+      ['mincut3', Math.min(limit, THREE_EXIT_AREA)],
+    ];
+    // The search runs on the board as it is, and again with the borders of full tiles left in:
+    // a full tile can then join an area (as the start of a one-shot's stroke, with its line out).
+    const withClosed: number[] = [];
+    const adjClosed: number[][] = Array.from({ length: n }, () => []);
+    for (let e = 0; e < edgeCount(p); e++) {
+      if (!isUsableEdge(p, e) || state.xs.has(e)) continue;
+      withClosed.push(e);
+      const [a, b] = edgeCells(p, e);
+      adjClosed[a].push(e);
+      adjClosed[b].push(e);
+    }
+    const graphs: [number[], number[][]][] = withClosed.length > edges.length ? [[edges, adj], [withClosed, adjClosed]] : [[edges, adj]];
+    // (With a focus, a one-shot's head, only a move that draws the head's next line counts.)
+    const counts = (d: Deduction) => focus === undefined || d.segments.some((e) => !state.segments.has(e) && edgeCells(p, e).includes(focus));
+    let best = Infinity;
+    for (let k = 0; k < kinds.length; k++) {
+      const [kind, most] = kinds[k];
+      const cost = 2 ** k;
+      const cap = Math.min(most, Math.floor(best / cost));
+      if (!use.has(kind) || cap < 2) continue;
+      const before = out.length;
+      for (const [es, ad] of graphs) {
+        const bad = oneExitAreas(p, cells, es, ad, other, cap, checkArea, k + 1);
+        if (bad) return bad;
+      }
+      for (let i = before; i < out.length; i++) if (counts(out[i])) best = Math.min(best, out[i].cells!.length * cost);
+    }
   }
 
   // Cuts of one or two borders.
@@ -1690,231 +1695,8 @@ function areaRules(
         });
       }
     }
-    // (The cut feeds Bottlenecks above whatever the area sources; balance only if asked.)
-    if (use.has('cuts')) {
-      const bad = checkArea(side);
-      if (bad) return bad;
-    }
   }
 
-  // Checkerboard balance for rectangles of the board: every rectangle on a small board;
-  // on a big one, those of up to RECT_AREA tiles plus the strips that run all the way across.
-  // (Empty areas, the groups of tiles with no lines yet, were dropped: every sample that
-  // needed one was also covered by a cut, rectangle or room.)
-  if (checker) {
-    const small = p.w * p.h <= SMALL_BOARD;
-    for (let rh = 1; rh <= (use.has('rects') ? p.h : 0); rh++) {
-      for (let rw = 1; rw <= p.w; rw++) {
-        if (rh * rw < 2 || (rh === p.h && rw === p.w)) continue;
-        if (!small && rh * rw > RECT_AREA && rw !== p.w && rh !== p.h) continue;
-        for (let r0 = 0; r0 + rh <= p.h; r0++) {
-          for (let c0 = 0; c0 + rw <= p.w; c0++) {
-            const area: number[] = [];
-            for (let r = r0; r < r0 + rh; r++) for (let c = c0; c < c0 + rw; c++) if (!p.blocked.has(r * p.w + c)) area.push(r * p.w + c);
-            const bad = checkArea(area);
-            if (bad) return bad;
-          }
-        }
-      }
-    }
-    // ...and, on small boards, for every area cut off by exactly three borders.
-    if (use.has('cuts3') && cells.length <= SMALL_BOARD && threeCuts === 'labels') {
-      for (const cut of threeBorderCuts(p, cells, edges, adj, other)) {
-        const side = sideOf(cut);
-        if (!side) continue; // a chance match of labels, not a real cut
-        const bad = checkArea(side);
-        if (bad) return bad;
-      }
-    }
-    if (use.has('cuts3') && cells.length <= SMALL_BOARD && threeCuts === 'search') {
-      const seen3 = new Set<string>();
-      for (let i = 0; i < edges.length; i++) {
-        const f = edges[i];
-        if (isBridge.has(f)) continue;
-        for (let j = i + 1; j < edges.length; j++) {
-          const g = edges[j];
-          if (isBridge.has(g)) continue;
-          for (const h of bridges(n, cells, adj, other, f, g)) {
-            if (isBridge.has(h)) continue;
-            const key = [f, g, h].sort((a, b) => a - b).join(',');
-            if (seen3.has(key)) continue;
-            seen3.add(key);
-            const side = sideOf([f, g, h]);
-            if (!side) continue;
-            const bad = checkArea(side);
-            if (bad) return bad;
-          }
-        }
-      }
-    }
-    // ...and for "rooms": from each tile, grow an area one tile at a time, always adding
-    // the neighbour that leaves the fewest borders out of it, open or drawn (so it follows
-    // walls and X marks), trying the balance at every size.
-    const maxGrow = Math.min(GROW_AREA, Math.floor(cells.length / 2));
-    const inArea = new Uint8Array(n);
-    // Ties are broken by position. To find the same rooms whichever way the board is
-    // turned or mirrored, a room that hits a tie is grown once for each of the 8
-    // reading orders.
-    const orders: Int32Array[] = [];
-    for (const transpose of [false, true]) {
-      for (const rDir of [1, -1]) {
-        for (const cDir of [1, -1]) {
-          const rank = new Int32Array(n);
-          for (let i = 0; i < n; i++) {
-            const r = Math.floor(i / p.w);
-            const c = i % p.w;
-            const rr = rDir === 1 ? r : p.h - 1 - r;
-            const cc = cDir === 1 ? c : p.w - 1 - c;
-            rank[i] = transpose ? cc * p.h + rr : rr * p.w + cc;
-          }
-          orders.push(rank);
-        }
-      }
-    }
-    // Rooms grown from different tiles or orders often come out the same: check each once.
-    // An area is keyed by XOR-ing a random number per tile (two of them, for 53 bits).
-    const keyLo = new Uint32Array(n);
-    const keyHi = new Uint32Array(n);
-    let x = 0x9e3779b9;
-    const next = () => {
-      x ^= x << 13;
-      x ^= x >>> 17;
-      x ^= x << 5;
-      return x >>> 0;
-    };
-    for (let i = 0; i < n; i++) {
-      keyLo[i] = next();
-      keyHi[i] = next() & 0x1fffff;
-    }
-    const checked = new Set<number>();
-    // Per tile: its open borders, and running counts (while a room grows) of its
-    // neighbours in the room and of its open borders that lead into the room.
-    const nbrs = cells.length ? Array.from({ length: n }, (_, i) => (p.blocked.has(i) ? [] : neighbors(p, i).filter((m) => !p.blocked.has(m)))) : [];
-    // Drawn lines count like open borders: they still cross the room's edge, so a full
-    // tile isn't free to add (it would pull rooms away from the areas that matter).
-    const openAdj = Array.from({ length: n }, (_, i) => adj[i] ?? []);
-    const touchCount = new Int32Array(n);
-    const openIn = new Int32Array(n);
-    const join = (t: number, d: number) => {
-      for (const m of nbrs[t]) touchCount[m] += d;
-      for (const e of openAdj[t]) openIn[other(e, t)] += d;
-    };
-    // Candidates already looked at in this step (a tile can neighbour the room twice).
-    const seenAt = new Int32Array(n);
-    let stamp = 0;
-    for (const seed of use.has('rooms') ? cells : []) {
-      // The first reading order's room; the other orders can only differ after a tie.
-      const first: number[] = [];
-      let tied = false;
-      for (let o = 0; o < orders.length && (o === 0 || tied); o++) {
-        const rank = orders[o];
-        const area = [seed];
-        inArea[seed] = 1;
-        join(seed, 1);
-        let lo = keyLo[seed];
-        let hi = keyHi[seed];
-        // Areas this order shares with the first one were checked already.
-        let same = o > 0;
-        for (let size = 1; size < maxGrow; size++) {
-          stamp++;
-          let best = -1;
-          let bestDelta = Infinity;
-          let bestTouch = -1;
-          let ties = 0;
-          for (const t of area) {
-            for (const m of nbrs[t]) {
-              if (inArea[m] || seenAt[m] === stamp) continue;
-              seenAt[m] = stamp;
-              // Borders out of the room after adding m: m's own borders count +1 each,
-              // except those into the room, which stop being borders (-1).
-              const delta = openAdj[m].length - 2 * openIn[m];
-              const touch = touchCount[m];
-              if (delta < bestDelta || (delta === bestDelta && touch > bestTouch)) {
-                best = m;
-                bestDelta = delta;
-                bestTouch = touch;
-                ties = 0;
-              } else if (delta === bestDelta && touch === bestTouch) {
-                ties++;
-                if (rank[m] < rank[best]) best = m;
-              }
-            }
-          }
-          if (best < 0) break;
-          if (ties > 0 && o === 0) tied = true;
-          area.push(best);
-          inArea[best] = 1;
-          join(best, 1);
-          lo = (lo ^ keyLo[best]) >>> 0;
-          hi ^= keyHi[best];
-          if (o === 0) first.push(best);
-          else if (same && first[size - 1] !== best) same = false;
-          if (same) continue;
-          const key = hi * 4294967296 + lo;
-          if (checked.has(key)) continue;
-          checked.add(key);
-          const bad = checkArea(area);
-          if (bad) return bad;
-        }
-        for (const t of area) {
-          inArea[t] = 0;
-          join(t, -1);
-        }
-      }
-    }
-    // ...and "chains": when an area's balance draws a line out of it, extend the area by the
-    // tile across that line plus one of that tile's neighbours (one shaded tile and one white,
-    // so the colour difference stays the same). If the bigger area's balance draws a new line
-    // out of it, keep the bigger area and repeat from there.
-    if (use.has('chains') && checker) {
-      const tried = new Set<string>();
-      const keyOf = (a: number[]) => [...a].sort((x, y) => x - y).join(',');
-      const seeds: { cells: number[]; lines: number[] }[] = out
-        .filter((d) => d.rule === 'balance' && d.cells && d.segments.length)
-        .map((d) => ({ cells: d.cells!, lines: d.segments }));
-      // Satisfied areas: chains carry on from them through their drawn lines, so a chain the
-      // player (or earlier steps) worked part of the way along isn't lost.
-      const seen = new Set(seeds.map((x) => keyOf(x.cells)));
-      for (const x of satisfied) {
-        const k = keyOf(x.cells);
-        if (seen.has(k)) continue;
-        seen.add(k);
-        seeds.push(x);
-      }
-      for (const seed of seeds) {
-        let area = seed.cells;
-        let lines = seed.lines;
-        for (let guard = 0; guard < n && lines.length; guard++) {
-          const inA = new Set(area);
-          let next: { area: number[]; lines: number[] } | null = null;
-          for (const e of lines) {
-            const t = edgeCells(p, e).find((c) => !inA.has(c));
-            if (t === undefined || p.blocked.has(t)) continue;
-            for (const m of neighbors(p, t)) {
-              if (inA.has(m) || p.blocked.has(m)) continue;
-              const bigger = [...area, t, m];
-              const key = keyOf(bigger);
-              if (tried.has(key)) continue;
-              tried.add(key);
-              const before = out.length;
-              const bad = checkArea(bigger);
-              if (bad) return bad;
-              // A balance deduction's lines always cross its area's edge, so any is a new line out.
-              const fresh = out.slice(before).find((d) => d.rule === 'balance' && d.segments.length);
-              if (fresh) {
-                next = { area: bigger, lines: fresh.segments };
-                break;
-              }
-            }
-            if (next) break;
-          }
-          if (!next) break;
-          area = next.area;
-          lines = next.lines;
-        }
-      }
-    }
-  }
   return out;
 }
 

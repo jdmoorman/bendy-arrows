@@ -1573,11 +1573,8 @@ export class EditorView {
 /** What each source of areas is called in the rules sheet, and what it means. */
 const AREA_SOURCE_TEXT: Record<AreaSource, [string, string]> = {
   mincut: ['One way out on one colour', 'For each border, the smallest area beside it with as many shaded tiles as white whose tiles of one colour leave it only through that border (found with a min cut).'],
-  cuts: ['Cut off by one or two borders', 'Areas joined to the rest of the board by only one or two open borders.'],
-  cuts3: ['Cut off by three borders', 'Areas joined to the rest of the board by exactly three open borders (on boards of up to 100 tiles). Slow to find, so only used when nothing else applies.'],
-  rects: ['Rectangles', 'Every rectangle of tiles (on boards over 100 tiles, those of up to 24 tiles, plus strips running all the way across).'],
-  rooms: ['Rooms', 'Grown one tile at a time from each tile, following walls and X marks, up to 30 tiles.'],
-  chains: ['Chains', 'When an area draws a line out of itself, add the tile across it and one of its neighbours, and keep going while that draws another line out.'],
+  mincut2: ['Two ways out on one colour', 'For each pair of borders, the smallest area beside them with as many shaded tiles as white whose tiles of one colour leave it only through those two borders (found with a min cut).'],
+  mincut3: ['Three ways out on one colour', 'For each three borders, the smallest area beside them with as many shaded tiles as white whose tiles of one colour leave it only through those three borders (found with a min cut). Only tried for areas under a quarter of the size of a one-way-out area that gives a move, or half of a two-way-out one.'],
 };
 
 /** The logic options saved with the rule choice. */
