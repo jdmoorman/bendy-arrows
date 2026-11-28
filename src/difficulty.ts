@@ -1,33 +1,31 @@
 import type { CodeDifficulty } from './codec';
 import type { Rating } from './library-table';
-import { hintJourney, strokeJourney } from './logic';
-import { isOneShot, type Puzzle } from './model';
+import { HINT_ORDER, STROKE_HINT_ORDER, applyStep, findHint, findStrokeHint, strokeFrom, type Deduction, type Hint, type LogicState, type RuleId } from './logic';
+import { edgeCount, isOneShot, type Puzzle } from './model';
 
 /**
- * A level's difficulty, as players see it (four dots) and the generator aims for: how many hints
- * a player alternating the easy rules and hints needs (for a one-shot, along its stroke), and
- * how big an area the hardest of them reasons about.
- *   easy      (1)  no hints;
- *   medium    (2)  a few (up to 3), none about a big area;
- *   hard      (3)  more (up to 7), or a hint about an area of more than 12 tiles;
- *   veryhard  (4)  an unreasonable number (8 or more), a hint about an area of more than 24
- *                  tiles, or hints alone get stuck.
+ * A level's difficulty, as players see it (four dots) and the generator aims for: points for
+ * each move of a player taking one hint after another from the empty board (for a one-shot,
+ * along its stroke), by the rule each hint uses (see hintPoints).
+ *   easy      (1)  up to 1 point;
+ *   medium    (2)  up to 12;
+ *   hard      (3)  up to 36;
+ *   veryhard  (4)  more, or the hints get stuck.
  */
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'veryhard';
 export const DIFFICULTIES: Difficulty[] = ['easy', 'medium', 'hard', 'veryhard'];
 export const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard', veryhard: 'Very hard' };
 
-/** What the hints took: how many, whether they got stuck, and the biggest area one reasoned about. */
+/** What the hints took: their points, and whether they got stuck. */
 export interface HintCount {
-  hints: number;
+  points: number;
   stuck: boolean;
-  maxArea: number;
 }
 
 export function difficultyOf(h: HintCount): Difficulty {
-  if (h.stuck || h.hints >= 8 || h.maxArea > 24) return 'veryhard';
-  if (h.hints >= 4 || h.maxArea > 12) return 'hard';
-  return h.hints ? 'medium' : 'easy';
+  if (h.stuck || h.points > 36) return 'veryhard';
+  if (h.points > 12) return 'hard';
+  return h.points > 1 ? 'medium' : 'easy';
 }
 
 /** The difficulty as a number, 1 (easy) to 4 (very hard), as share codes carry it. */
@@ -37,11 +35,45 @@ export function difficultyLevel(h: HintCount): CodeDifficulty {
 
 /** What a rating says the hints took (none if the puzzle isn't unique). */
 export function ratingHints(r: Rating): HintCount | null {
-  return r.unique && typeof r.hints === 'number' ? { hints: r.hints, stuck: !!r.hintsStuck, maxArea: r.maxArea ?? 0 } : null;
+  return r.unique && typeof r.points === 'number' ? { points: r.points, stuck: !!r.hintsStuck } : null;
 }
 
-/** The hints a player needs for a puzzle (with a unique solution). */
+/**
+ * A hint's points: the rules up to No early finish 0; No sealed areas and Bottlenecks 1;
+ * Checkerboard balance about an area of up to 7 tiles drawing at most one line 2, a bigger
+ * area or more lines 4; the One-step trial 4.
+ */
+export function hintPoints(d: Deduction): number {
+  if (d.rule === 'noSeal' || d.rule === 'bottlenecks') return 1;
+  if (d.rule === 'trial') return 4;
+  if (d.rule === 'balance') return (d.cells?.length ?? 0) <= 7 && d.segments.length <= 1 ? 2 : 4;
+  return 0;
+}
+
+/** The points of a puzzle (with a unique solution): every move as the Hint button gives it, one at a time. */
 export function countHints(p: Puzzle): HintCount {
-  const j = isOneShot(p) ? strokeJourney(p) : hintJourney(p);
-  return { hints: j.steps.length, stuck: j.outcome === 'stuck', maxArea: Math.max(0, ...j.steps.map((s) => s.area ?? 0)) };
+  const one = isOneShot(p);
+  // The cheap rules first: the hint is the same, as a hint takes the simplest rule there is.
+  const order = one ? STROKE_HINT_ORDER : HINT_ORDER;
+  const cheap = order.filter((r) => r !== 'balance' && r !== 'trial');
+  let st: LogicState = { segments: new Set(), xs: new Set() };
+  let points = 0;
+  for (let i = 0; i <= 4 * edgeCount(p); i++) {
+    let h: Hint;
+    if (one) {
+      const { tiles, lines } = strokeFrom(p, st.segments);
+      const at = (rules: RuleId[]) => findStrokeHint(p, lines, tiles[tiles.length - 1], {}, rules, st.xs);
+      h = at(cheap);
+      if (h.kind === 'none') h = at(order);
+      if (h.kind === 'deduction') st = { segments: new Set([...lines, ...h.deduction.segments]), xs: new Set([...st.xs, ...h.deduction.xs]) };
+    } else {
+      h = findHint(p, st, cheap);
+      if (h.kind === 'none') h = findHint(p, st, order);
+      if (h.kind === 'deduction') st = applyStep(st, { segments: h.deduction.segments, xs: h.deduction.xs, byRule: {}, solved: false });
+    }
+    if (h.kind === 'solved') return { points, stuck: false };
+    if (h.kind !== 'deduction') return { points, stuck: true };
+    points += hintPoints(h.deduction);
+  }
+  return { points, stuck: true };
 }

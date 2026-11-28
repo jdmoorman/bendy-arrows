@@ -62,7 +62,7 @@ export interface PackCacheEntry {
   unique: boolean;
   hints?: number;
   stuck?: boolean;
-  maxArea?: number;
+  points?: number;
   frames?: JourneyFrame[];
 }
 const SHOW_SOLUTION_KEY = 'bendyarrows.showsolution.v1';

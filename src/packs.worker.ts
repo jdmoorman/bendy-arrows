@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { decodePuzzle } from './codec';
+import { countHints } from './difficulty';
 import { hintJourney, strokeJourney, type JourneyFrame } from './logic';
 import { isOneShot } from './model';
 import { solve } from './solver';
@@ -17,8 +18,8 @@ export interface PackRating {
   hints: number;
   /** The hints ran out before the end. */
   stuck: boolean;
-  /** The biggest area a hint reasons about. */
-  maxArea: number;
+  /** The difficulty points (see countHints in difficulty.ts). */
+  points: number;
   /** Each step: the easy rules run to the end, or one hint. */
   frames: JourneyFrame[];
 }
@@ -51,7 +52,7 @@ ctx.onmessage = (ev: MessageEvent<PacksRequest>) => {
       const frames: JourneyFrame[] = [];
       const watch = (f: JourneyFrame) => frames.push(f);
       const j = isOneShot(p) ? strokeJourney(p, {}, watch) : hintJourney(p, {}, watch);
-      rating = { hints: j.steps.length, stuck: j.outcome === 'stuck', maxArea: Math.max(0, ...j.steps.map((s) => s.area ?? 0)), frames };
+      rating = { hints: j.steps.length, stuck: j.outcome === 'stuck', points: countHints(p).points, frames };
     }
     ctx.postMessage({ kind: 'rated', code, rating } satisfies PacksMessage);
   }

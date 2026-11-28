@@ -142,13 +142,13 @@ export class PacksView {
     // Results from other rating versions are dropped.
     let dropped = false;
     for (const [code, c] of Object.entries(this.cache)) {
-      if (c.v !== RATING_VERSION || (c.unique && (c.hints === undefined || c.maxArea === undefined))) {
+      if (c.v !== RATING_VERSION || (c.unique && (c.hints === undefined || c.points === undefined))) {
         delete this.cache[code];
         dropped = true;
         continue;
       }
       this.solutions.set(code, { lines: c.segments ? new Set(c.segments) : null, unique: c.unique });
-      this.ratings.set(code, c.unique ? { hints: c.hints!, stuck: !!c.stuck, maxArea: c.maxArea!, frames: c.frames ?? [] } : null);
+      this.ratings.set(code, c.unique ? { hints: c.hints!, stuck: !!c.stuck, points: c.points!, frames: c.frames ?? [] } : null);
     }
     if (dropped) this.storage.savePackCache(this.cache);
   }
@@ -181,7 +181,7 @@ export class PacksView {
         } else {
           this.solving.delete(code);
           this.ratings.set(code, m.rating);
-          this.remember(code, m.rating ? { hints: m.rating.hints, stuck: m.rating.stuck, maxArea: m.rating.maxArea, frames: m.rating.frames } : {});
+          this.remember(code, m.rating ? { hints: m.rating.hints, stuck: m.rating.stuck, points: m.rating.points, frames: m.rating.frames } : {});
         }
         for (const t of this.body.querySelectorAll<HTMLElement>(`.pack-tile[data-code="${code}"]`)) this.drawTile(t);
         this.update();
@@ -592,7 +592,7 @@ export class PacksView {
       if (this.framesWorker === worker) this.framesWorker = null;
       if (!m.rating) return;
       this.ratings.set(code, m.rating);
-      this.remember(code, { hints: m.rating.hints, stuck: m.rating.stuck, maxArea: m.rating.maxArea, frames: m.rating.frames });
+      this.remember(code, { hints: m.rating.hints, stuck: m.rating.stuck, points: m.rating.points, frames: m.rating.frames });
       if (t.isConnected && t.matches(':hover')) this.playJourney(t);
     };
     worker.postMessage([code] satisfies PacksRequest);
