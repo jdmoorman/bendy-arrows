@@ -6,14 +6,13 @@ import { arrowStep } from './keys';
 import { findLevel, levelName, PACKS, type LevelRef } from './levels';
 import { endVariants, type Puzzle } from './model';
 import { padFor, renderBoard } from './render';
-import { DIFFICULTIES, DIFFICULTY_NAMES } from './difficulty';
 import { PlayView } from './play';
 import { allLogsText, puzzleLogText } from './solve-log';
 import { codeFromHash, download, openShareSheet } from './share';
 import { applySettings, openSettingsSheet } from './settings-ui';
 import { Storage, type PlayerState } from './storage';
 import { applyTheme, DEFAULT_THEME } from './themes';
-import { el, toast } from './ui';
+import { difficultyBadge, el, toast } from './ui';
 
 // --- Address and Back button ----------------------------------------------------
 // The address follows the view: "#p=CODE" while playing (so it can be copied to share the
@@ -144,7 +143,7 @@ function showTitle(short = false, stacked = false) {
     titleEl.firstElementChild!.setAttribute('aria-hidden', 'true');
   }
   if (tab === 'play' && currentCode) {
-    const d = difficultyBadge(currentCode);
+    const d = codeBadge(currentCode);
     if (d) titleEl.append(d);
   }
 }
@@ -169,19 +168,12 @@ new ResizeObserver(fitHeader).observe(header);
 
 // --- Difficulty -------------------------------------------------------------
 // A level's difficulty (see difficulty.ts) comes in its code: every level's has it, and a
-// shared link's may. Shown as four dots, as many coloured in as the difficulty (green,
-// yellow, orange, red), the rest grey.
+// shared link's may.
 
-/** Four dots, the first `difficulty` coloured in; null if the code doesn't say. */
-function difficultyBadge(code: string): HTMLElement | null {
+/** The difficulty dots its code carries; null if it doesn't say. */
+function codeBadge(code: string): HTMLElement | null {
   const d = codeDifficulty(code);
-  if (!d) return null;
-  const badge = el('span', `difficulty d${d}`, Array.from({ length: 4 }, (_, i) => `<i${i < d ? ' class="on"' : ''}></i>`).join(''));
-  const label = DIFFICULTY_NAMES[DIFFICULTIES[d - 1]];
-  badge.title = label;
-  badge.setAttribute('role', 'img');
-  badge.setAttribute('aria-label', `Difficulty: ${label}`);
-  return badge;
+  return d ? difficultyBadge(d) : null;
 }
 
 /** Put a puzzle on the board: a level, or (with no ref) one from a link. */
@@ -295,7 +287,7 @@ function drawLevels() {
       const gold = done && storage.isGold(code);
       b.classList.toggle('gold', gold);
       if (done) b.append(el('span', `level-check${gold ? ' gold' : ''}`, gold ? ICONS.star : ICONS.check));
-      const d = difficultyBadge(code);
+      const d = codeBadge(code);
       if (d) b.append(d);
       b.classList.toggle('solved', done);
       b.classList.toggle('current', current?.pack === pi && current.level === li);

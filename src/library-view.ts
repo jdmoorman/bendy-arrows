@@ -1,4 +1,5 @@
 import { decodePuzzle } from './codec';
+import { difficultyLevel } from './difficulty';
 import { ICONS } from './icons';
 import { COLLECTIONS, libraryRows, needsRating, type LibRow, type Rating } from './library-table';
 import type { Puzzle } from './model';
@@ -8,7 +9,7 @@ import { padFor, renderBoard } from './render';
 import { newId, type LibraryEntry, type Storage } from './storage';
 import { exportText, parseImport } from './library-io';
 import { defaultName } from './save-ui';
-import { el, openSheet, toast } from './ui';
+import { difficultyBadge, el, openSheet, toast } from './ui';
 
 export interface OpenRequest {
   puzzle: Puzzle;
@@ -253,7 +254,7 @@ export class LibraryView {
     this.body.replaceChildren(...sections, this.transferRow());
   }
 
-  /** A puzzle's card: its board, name, size and points, and the pack it's in. */
+  /** A puzzle's card: its board, name, size and difficulty, and the pack it's in. */
   private card(r: LibRow): HTMLElement {
     const t = el('button', 'pack-tile lib-card');
     t.dataset.code = r.code;
@@ -263,12 +264,11 @@ export class LibraryView {
     // Its size, with a check once solved.
     const size = el('span', 'lib-card-size', `${r.puzzle.w}×${r.puzzle.h}`);
     if (r.solved) size.prepend(el('span', 'lib-check', ICONS.check));
-    const count = (n: number, stuck?: boolean) => `${n}${stuck ? '+' : ''} pt${n === 1 && !stuck ? '' : 's'}`;
     t.append(svg, size);
     if (r.unique === false) {
       // That it isn't unique (the board shows how far the hints get).
       t.append(el('span', 'pack-tile-label lib-nonunique', 'nonunique'));
-    } else if (typeof r.points === 'number') t.append(el('span', 'pack-tile-label', count(r.points, r.stuck)));
+    } else if (typeof r.points === 'number') t.append(difficultyBadge(difficultyLevel({ points: r.points, stuck: !!r.stuck })));
     if (r.pack) {
       const pack = el('span', 'lib-card-pack');
       pack.textContent = r.pack;

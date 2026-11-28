@@ -1850,8 +1850,7 @@ img.icon {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
-/* Hint steps, under the label (and a playing hint journey's step): one line, so the tile
-   keeps its size under the mouse. */
+/* The difficulty dots, under the label: one line, so the tile keeps its size under the mouse. */
 .pack-tile-rating {
   align-self: stretch;
   min-width: 0;

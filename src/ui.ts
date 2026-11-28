@@ -1,4 +1,19 @@
+import type { CodeDifficulty } from './codec';
+import { DIFFICULTIES, DIFFICULTY_NAMES } from './difficulty';
 import { ICONS } from './icons';
+
+/**
+ * A difficulty (see difficulty.ts) as four dots, as many coloured in as it is hard (green,
+ * yellow, orange, red), the rest grey.
+ */
+export function difficultyBadge(d: CodeDifficulty): HTMLElement {
+  const badge = el('span', `difficulty d${d}`, Array.from({ length: 4 }, (_, i) => `<i${i < d ? ' class="on"' : ''}></i>`).join(''));
+  const label = DIFFICULTY_NAMES[DIFFICULTIES[d - 1]];
+  badge.title = label;
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', `Difficulty: ${label}`);
+  return badge;
+}
 
 /** A bottom sheet (modal dialog) suited to phones; centred on wide screens. */
 export function openSheet(title: string, body: HTMLElement): { close(): void; dialog: HTMLDialogElement } {
