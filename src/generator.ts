@@ -1,4 +1,4 @@
-import { countHints, difficultyOf, DIFFICULTIES, type Difficulty } from './difficulty';
+import { difficultyPoints, difficultyOf, DIFFICULTIES, type Difficulty } from './difficulty';
 import { ADVANCED_RULES, ALL_RULES, applyStep, fastStep, runLogic, runStroke, type LogicOptions, type LogicState, type RuleId } from './logic';
 import {
   cellCount,
@@ -123,7 +123,7 @@ export function rulesNeeded(p: Puzzle, opts: LogicOptions = {}): Difficulty {
 
 /** A generated puzzle's difficulty: the one players see on its level card (see difficulty.ts). */
 export function rateDifficulty(p: Puzzle): Difficulty {
-  return difficultyOf(countHints(p));
+  return difficultyOf(difficultyPoints(p));
 }
 
 /**

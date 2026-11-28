@@ -301,7 +301,7 @@ describe('tileFixes', async () => {
 describe('suggest', async () => {
   const { suggest, playThrough } = await import('../src/suggest');
   const { ALL_RULES } = await import('../src/logic');
-  test('a suggested change of walls or black tiles makes a player need more hints (or get further), and the puzzle keeps a solution', () => {
+  test('a suggested change of walls or black tiles scores more points (or gets further), and the puzzle keeps a solution', () => {
     const p = decodePuzzle('BiouuR74XSs');
     // Take away a couple of black tiles so there's something to improve.
     for (const c of [...p.blocked].slice(0, 2)) p.blocked.delete(c);
@@ -309,8 +309,8 @@ describe('suggest', async () => {
     for (const kind of ['wall', 'tile'] as const) {
       const s = suggest(p, kind, ALL_RULES);
       if (!s) continue; // nothing improves it: fine
-      expect(s.hintsBefore).toBe(before.hints);
-      const better = (before.stuck && !s.stuck) || (s.stuck === before.stuck && (s.hints! > before.hints || (s.hints === before.hints && s.lines > before.lines)));
+      expect(s.pointsBefore).toBe(before.points);
+      const better = (before.stuck && !s.stuck) || (s.stuck === before.stuck && (s.points! > before.points || (s.points === before.points && s.lines > before.lines)));
       expect(better).toBe(true);
       const q = decodePuzzle('BiouuR74XSs');
       for (const c of [...q.blocked].slice(0, 2)) q.blocked.delete(c);

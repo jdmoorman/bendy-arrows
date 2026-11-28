@@ -142,13 +142,13 @@ export class PacksView {
     // Results from other rating versions are dropped.
     let dropped = false;
     for (const [code, c] of Object.entries(this.cache)) {
-      if (c.v !== RATING_VERSION || (c.unique && (c.hints === undefined || c.points === undefined))) {
+      if (c.v !== RATING_VERSION || (c.unique && c.points === undefined)) {
         delete this.cache[code];
         dropped = true;
         continue;
       }
       this.solutions.set(code, { lines: c.segments ? new Set(c.segments) : null, unique: c.unique });
-      this.ratings.set(code, c.unique ? { hints: c.hints!, stuck: !!c.stuck, points: c.points!, frames: c.frames ?? [] } : null);
+      this.ratings.set(code, c.unique ? { stuck: !!c.stuck, points: c.points!, frames: c.frames ?? [] } : null);
     }
     if (dropped) this.storage.savePackCache(this.cache);
   }
@@ -181,7 +181,7 @@ export class PacksView {
         } else {
           this.solving.delete(code);
           this.ratings.set(code, m.rating);
-          this.remember(code, m.rating ? { hints: m.rating.hints, stuck: m.rating.stuck, points: m.rating.points, frames: m.rating.frames } : {});
+          this.remember(code, m.rating ? { stuck: m.rating.stuck, points: m.rating.points, frames: m.rating.frames } : {});
         }
         for (const t of this.body.querySelectorAll<HTMLElement>(`.pack-tile[data-code="${code}"]`)) this.drawTile(t);
         this.update();
@@ -451,10 +451,10 @@ export class PacksView {
         t.classList.toggle('bad', !!bad);
         const r = this.ratings.get(code);
         t.querySelector('.pack-tile-rating')!.textContent = r
-          ? `${r.hints}${r.stuck ? '+' : ''} hint${r.hints === 1 && !r.stuck ? '' : 's'}`
+          ? `${r.points}${r.stuck ? '+' : ''} pt${r.points === 1 && !r.stuck ? '' : 's'}`
           : r === null
             ? ''
-            : 'counting hints…';
+            : 'counting points…';
         t.setAttribute('aria-label', `${this.packs[pi].name} ${i + 1}, ${p.w} by ${p.h}`);
         const from = this.packs[pi].from;
         t.classList.toggle('moved', from === null || ALL_PACKS[from].levels[i] !== t.dataset.code);
@@ -592,7 +592,7 @@ export class PacksView {
       if (this.framesWorker === worker) this.framesWorker = null;
       if (!m.rating) return;
       this.ratings.set(code, m.rating);
-      this.remember(code, { hints: m.rating.hints, stuck: m.rating.stuck, points: m.rating.points, frames: m.rating.frames });
+      this.remember(code, { stuck: m.rating.stuck, points: m.rating.points, frames: m.rating.frames });
       if (t.isConnected && t.matches(':hover')) this.playJourney(t);
     };
     worker.postMessage([code] satisfies PacksRequest);
@@ -611,7 +611,7 @@ export class PacksView {
     const frames = this.ratings.get(code)?.frames;
     if (!frames) return;
     // A kept rating without its replay (from before replays were kept): work it out, then play it.
-    if (!frames.length && this.ratings.get(code)?.hints !== undefined) return this.journeyFor(t, code);
+    if (!frames.length && this.ratings.get(code)?.points !== undefined) return this.journeyFor(t, code);
     const p = decodePuzzle(code);
     const pad = padFor(p, false, false);
     // A magnified copy beside the tile (on whichever side has room), where the journey plays.

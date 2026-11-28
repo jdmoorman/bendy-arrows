@@ -1,6 +1,6 @@
 import type { CodeDifficulty } from './codec';
 import type { Rating } from './library-table';
-import { HINT_ORDER, STROKE_HINT_ORDER, applyStep, findHint, findStrokeHint, strokeFrom, type Deduction, type Hint, type LogicState, type RuleId } from './logic';
+import { HINT_ORDER, STROKE_HINT_ORDER, applyStep, findHint, findStrokeHint, strokeFrom, type Deduction, type Hint, type LogicOptions, type LogicState, type RuleId } from './logic';
 import { edgeCount, isOneShot, type Puzzle } from './model';
 
 /**
@@ -35,7 +35,7 @@ export function difficultyLevel(h: HintCount): CodeDifficulty {
 
 /** What a rating says the hints took (none if the puzzle isn't unique). */
 export function ratingHints(r: Rating): HintCount | null {
-  return r.unique && typeof r.points === 'number' ? { points: r.points, stuck: !!r.hintsStuck } : null;
+  return r.unique && typeof r.points === 'number' ? { points: r.points, stuck: !!r.stuck } : null;
 }
 
 /**
@@ -50,11 +50,14 @@ export function hintPoints(d: Deduction): number {
   return 0;
 }
 
-/** The points of a puzzle (with a unique solution): every move as the Hint button gives it, one at a time. */
-export function countHints(p: Puzzle): HintCount {
+/**
+ * The points of a puzzle: every move as the Hint button gives it, one at a time (with `rules`,
+ * only those), and the lines drawn when the hints run out (all of them, unless stuck).
+ */
+export function difficultyPoints(p: Puzzle, rules?: RuleId[], opts: LogicOptions = {}): HintCount & { lines: number } {
   const one = isOneShot(p);
   // The cheap rules first: the hint is the same, as a hint takes the simplest rule there is.
-  const order = one ? STROKE_HINT_ORDER : HINT_ORDER;
+  const order = rules ?? (one ? STROKE_HINT_ORDER : HINT_ORDER);
   const cheap = order.filter((r) => r !== 'balance' && r !== 'trial');
   let st: LogicState = { segments: new Set(), xs: new Set() };
   let points = 0;
@@ -62,18 +65,18 @@ export function countHints(p: Puzzle): HintCount {
     let h: Hint;
     if (one) {
       const { tiles, lines } = strokeFrom(p, st.segments);
-      const at = (rules: RuleId[]) => findStrokeHint(p, lines, tiles[tiles.length - 1], {}, rules, st.xs);
+      const at = (use: RuleId[]) => findStrokeHint(p, lines, tiles[tiles.length - 1], opts, use, st.xs);
       h = at(cheap);
       if (h.kind === 'none') h = at(order);
       if (h.kind === 'deduction') st = { segments: new Set([...lines, ...h.deduction.segments]), xs: new Set([...st.xs, ...h.deduction.xs]) };
     } else {
-      h = findHint(p, st, cheap);
-      if (h.kind === 'none') h = findHint(p, st, order);
+      h = findHint(p, st, cheap, opts);
+      if (h.kind === 'none') h = findHint(p, st, order, opts);
       if (h.kind === 'deduction') st = applyStep(st, { segments: h.deduction.segments, xs: h.deduction.xs, byRule: {}, solved: false });
     }
-    if (h.kind === 'solved') return { points, stuck: false };
-    if (h.kind !== 'deduction') return { points, stuck: true };
+    if (h.kind === 'solved') return { points, stuck: false, lines: st.segments.size };
+    if (h.kind !== 'deduction') return { points, stuck: true, lines: st.segments.size };
     points += hintPoints(h.deduction);
   }
-  return { points, stuck: true };
+  return { points, stuck: true, lines: st.segments.size };
 }

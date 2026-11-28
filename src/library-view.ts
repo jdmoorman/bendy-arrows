@@ -253,7 +253,7 @@ export class LibraryView {
     this.body.replaceChildren(...sections, this.transferRow());
   }
 
-  /** A puzzle's card: its board, name, size and hints, and the pack it's in. */
+  /** A puzzle's card: its board, name, size and points, and the pack it's in. */
   private card(r: LibRow): HTMLElement {
     const t = el('button', 'pack-tile lib-card');
     t.dataset.code = r.code;
@@ -263,13 +263,12 @@ export class LibraryView {
     // Its size, with a check once solved.
     const size = el('span', 'lib-card-size', `${r.puzzle.w}×${r.puzzle.h}`);
     if (r.solved) size.prepend(el('span', 'lib-check', ICONS.check));
-    const count = (n: number, stuck?: boolean) => `${n}${stuck ? '+' : ''} hint${n === 1 && !stuck ? '' : 's'}`;
+    const count = (n: number, stuck?: boolean) => `${n}${stuck ? '+' : ''} pt${n === 1 && !stuck ? '' : 's'}`;
     t.append(svg, size);
     if (r.unique === false) {
-      // How far the hints get (the lines on the board), then that it isn't unique.
-      if (r.reach) t.append(el('span', 'pack-tile-label', count(r.reach.hints)));
+      // That it isn't unique (the board shows how far the hints get).
       t.append(el('span', 'pack-tile-label lib-nonunique', 'nonunique'));
-    } else if (typeof r.hints === 'number') t.append(el('span', 'pack-tile-label', count(r.hints, r.hintsStuck)));
+    } else if (typeof r.points === 'number') t.append(el('span', 'pack-tile-label', count(r.points, r.stuck)));
     if (r.pack) {
       const pack = el('span', 'lib-card-pack');
       pack.textContent = r.pack;
@@ -335,8 +334,8 @@ export class LibraryView {
         for (const r of this.rows) {
           if (r.code !== code) continue;
           r.unique = rating.unique;
-          r.hints = rating.hints;
-          r.hintsStuck = rating.hintsStuck;
+          r.points = rating.unique ? rating.points : undefined;
+          r.stuck = rating.stuck;
           r.segments = rating.segments;
           r.reach = rating.reach;
           for (const t of this.body.querySelectorAll<HTMLElement>(`.lib-card[data-code="${code}"]`)) t.replaceWith(this.card(r));

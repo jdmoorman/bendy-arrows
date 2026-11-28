@@ -1,11 +1,12 @@
-import { boardParity, hintJourney, strokeJourney, type JourneyFrame, type LogicOptions, type RuleId } from './logic';
+import { difficultyPoints } from './difficulty';
+import { boardParity, type LogicOptions, type RuleId } from './logic';
 import { openTilesOk } from './generator';
-import { clonePuzzle, edgeCells, edgeCount, endpointCells, isOneShot, openCells, type Puzzle } from './model';
+import { clonePuzzle, edgeCells, edgeCount, endpointCells, openCells, type Puzzle } from './model';
 import { solve } from './solver';
 
 /**
  * The editor's Suggest: walls or black tiles to change so that a player alternating the chosen
- * easy rules and hints needs more hints (and still finishes). See suggestChanges.
+ * easy rules and hints scores more difficulty points (and still finishes). See suggestChanges.
  * (Scoring changes by how many lines the rules draw favoured tight zigzags that force the whole
  * board, which need no hints at all.)
  */
@@ -22,10 +23,10 @@ export interface Suggestion {
   /** Lines drawn by the end of the hints with the change, and before it. */
   lines: number;
   before: number;
-  /** The hints a player needs with the change (and whether they get stuck), and before. */
-  hints?: number;
+  /** The difficulty points with the change (and whether the hints get stuck), and before. */
+  points?: number;
   stuck?: boolean;
-  hintsBefore?: number;
+  pointsBefore?: number;
 }
 
 /**
@@ -44,32 +45,29 @@ export function suggest(
 }
 
 /**
- * How far a player alternating the chosen easy rules and hints (from the chosen rules) gets: the
- * hints, whether they get stuck, and the lines drawn by then.
+ * How far a player taking hints one at a time (from the chosen rules) gets: the difficulty
+ * points, whether the hints get stuck, and the lines drawn by then.
  */
-export function playThrough(p: Puzzle, rules: RuleId[], opts: LogicOptions): { hints: number; stuck: boolean; lines: number } {
-  let lines = 0;
-  const watch = (f: JourneyFrame) => (lines = f.segments.length);
-  const j = isOneShot(p) ? strokeJourney(p, opts, watch, rules) : hintJourney(p, opts, watch, rules);
-  return { hints: j.steps.length, stuck: j.outcome === 'stuck', lines };
+export function playThrough(p: Puzzle, rules: RuleId[], opts: LogicOptions): { points: number; stuck: boolean; lines: number } {
+  return difficultyPoints(p, rules, opts);
 }
 
 /** How far a player gets with hints after a change (see playThrough). */
 export interface TileScore {
   /** Borders walled or tiles made black, and (as -(x + 1)) walls or black tiles taken away. */
   at: number[];
-  hints: number;
+  points: number;
   stuck: boolean;
   lines: number;
 }
 
 /**
- * Best first: hints that finish before those that get stuck. Among those that finish, most hints
- * (then most lines). Among those that get stuck, most lines (then most hints): more hints to the
+ * Best first: hints that finish before those that get stuck. Among those that finish, most points
+ * (then most lines). Among those that get stuck, most lines (then most points): more points to the
  * same place only splits the same progress into smaller steps.
  */
 const order = (x: TileScore, y: TileScore) =>
-  Number(x.stuck) - Number(y.stuck) || (x.stuck ? y.lines - x.lines || y.hints - x.hints : y.hints - x.hints || y.lines - x.lines);
+  Number(x.stuck) - Number(y.stuck) || (x.stuck ? y.lines - x.lines || y.points - x.points : y.points - x.points || y.lines - x.lines);
 
 /** The tiles that could go black: open, and not an end. */
 export function tileCandidates(p: Puzzle): number[] {
@@ -193,7 +191,7 @@ export function finishChanges(
     if (order(o, now) >= 0) break;
     if (solve(applyChange(p, kind, o.at), { maxSolutions: 1, nodeLimit: 200_000, mustUse: drawn }).status === 'none') continue;
     const remove = o.at.filter((c) => c < 0).map((c) => -c - 1);
-    return { kind, at: o.at.filter((c) => c >= 0), ...(remove.length ? { remove } : {}), lines: o.lines, before: before.lines, hints: o.hints, stuck: o.stuck, hintsBefore: before.hints };
+    return { kind, at: o.at.filter((c) => c >= 0), ...(remove.length ? { remove } : {}), lines: o.lines, before: before.lines, points: o.points, stuck: o.stuck, pointsBefore: before.points };
   }
   return null;
 }

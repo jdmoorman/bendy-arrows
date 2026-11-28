@@ -14,10 +14,10 @@ export interface LibRow {
   pack?: string;
   /** Undefined while not checked yet. */
   unique?: boolean;
-  /** Hints a player alternating easy rules and hints needs (undefined while not worked out, null if not unique). */
-  hints?: number | null;
-  /** The easy rules and hints got stuck before the end, so it takes more than `hints`. */
-  hintsStuck?: boolean;
+  /** Its difficulty points (undefined while not worked out, or not unique). */
+  points?: number;
+  /** The hints got stuck before the end, so it takes more than `points`. */
+  stuck?: boolean;
   /** Its one solution's lines, once worked out (null if it has none, or more than one). */
   segments?: number[] | null;
   /** Not unique: how far the hints get (see Rating). */
@@ -29,18 +29,16 @@ export interface LibRow {
  * Bump when the logic changes in a way that changes ratings: older ratings are shown until
  * the background worker has redone them.
  */
-export const RATING_VERSION = 17;
+export const RATING_VERSION = 18;
 
 /** A puzzle's uniqueness and hint steps, worked out in the background for saved puzzles. */
 export interface Rating {
   /** RATING_VERSION when it was worked out (missing before versions). */
   v?: number;
   unique: boolean;
-  /** Steps beyond the easy rules: shown under the editor's board (missing in old ratings). */
-  hints?: number | null;
   /** The hints ran out before the puzzle was solved. */
-  hintsStuck?: boolean;
-  /** The difficulty points of its hints taken one at a time (see countHints in difficulty.ts). */
+  stuck?: boolean;
+  /** The difficulty points of its hints taken one at a time (see difficultyPoints in difficulty.ts). */
   points?: number;
   /** How hidden the moves are (see searchMetrics in logic.ts); missing in old ratings. */
   tightest?: number | null;
@@ -48,7 +46,7 @@ export interface Rating {
   /** The one solution's lines, for the Library's cards (null if not unique; missing in old ratings). */
   segments?: number[] | null;
   /**
-   * Not unique: how far the hints get before they're stuck (the lines drawn, and the hints taken);
+   * Not unique: how far the hints get before they're stuck (the lines drawn);
    * for a one-shot, `faint` is what the hints find over the rest of the board once its stroke stalls.
    */
   reach?: Reach;
@@ -56,7 +54,6 @@ export interface Rating {
 
 export interface Reach {
   segments: number[];
-  hints: number;
   faint?: number[];
 }
 
@@ -106,8 +103,8 @@ export function libraryRows(storage: Storage, ratings: Record<string, Rating>): 
       // Compared re-encoded: a shipped code needn't be the one encodePuzzle writes now.
       pack: packOf.get(e.code) ?? packOf.get(encodePuzzle(puzzle)) ?? packOf.get(encodePuzzle({ ...puzzle, oneShot: undefined })),
       unique: r?.unique,
-      hints: r?.hints,
-      hintsStuck: r?.hintsStuck,
+      points: r?.unique ? r.points : undefined,
+      stuck: r?.stuck,
       segments: r?.segments,
       reach: r?.reach,
       solved: storage.isSolved(e.code) || !!e.solved,

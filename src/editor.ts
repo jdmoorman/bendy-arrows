@@ -203,7 +203,7 @@ export class EditorView {
               <button class="seg-btn" data-tool="ends">Ends</button>
               <button class="seg-btn" data-tool="path" title="Draw the lines you want the path to take: logic steps build on them, and Fill obstacles fills in every tile and border without a line">Path</button>
             </div>
-            <button class="btn stacked" data-act="suggest" title="Suggest walls: the change (a wall added, taken away or moved) after which a player needs the most hints with the chosen rules (takes a moment; tap again to stop)">${ICONS.bulb}<span>Suggest</span></button>
+            <button class="btn stacked" data-act="suggest" title="Suggest walls: the change (a wall added, taken away or moved) after which the puzzle scores the most difficulty points with the chosen rules (takes a moment; tap again to stop)">${ICONS.bulb}<span>Suggest</span></button>
           </div>
         </details>
         <details class="toolbar-section" open data-section="Obstacles">
@@ -1167,7 +1167,7 @@ export class EditorView {
     this.suggestBar.hidden = false;
     const fill = this.suggestBar.querySelector('span')!;
     fill.style.width = '0%';
-    this.setMessage(`Looking for the ${kind === 'wall' ? 'walls' : 'black tiles'} that make a player need the most hints…`);
+    this.setMessage(`Looking for the ${kind === 'wall' ? 'walls' : 'black tiles'} that score the most difficulty points…`);
     const run = suggestInBackground(this.puzzle, kind, [...this.logicRules], this.logicOpts, (f) => (fill.style.width = `${Math.round(f * 100)}%`), [...this.plan]);
     this.suggestRun = run;
     this.render();
@@ -1189,8 +1189,8 @@ export class EditorView {
                 : `${thing} (dashed)`;
         this.setMessage(
           s
-            ? `Suggested: ${what}. ${s.stuck ? `With it a player gets stuck after ${s.lines} lines (${s.before} now) and ${s.hints} hint${s.hints === 1 ? '' : 's'}` : `With it a player needs ${s.hints} hint${s.hints === 1 ? '' : 's'}`}${s.hintsBefore !== undefined ? ` (${s.hintsBefore} now)` : ''}.`
-            : `No ${kind === 'wall' ? 'wall added, taken away or moved' : 'black tile, pair or swap'} lets a player finish with more hints (or, stuck, get further) while keeping a solution.`,
+            ? `Suggested: ${what}. ${s.stuck ? `With it the hints get stuck after ${s.lines} lines (${s.before} now) and ${s.points} point${s.points === 1 ? '' : 's'}` : `With it the puzzle scores ${s.points} point${s.points === 1 ? '' : 's'}`}${s.pointsBefore !== undefined ? ` (${s.pointsBefore} now)` : ''}.`
+            : `No ${kind === 'wall' ? 'wall added, taken away or moved' : 'black tile, pair or swap'} lets a player finish with more points (or, stuck, get further) while keeping a solution.`,
         );
       })
       .catch((err) => {
@@ -1516,7 +1516,7 @@ export class EditorView {
     this.suggestBtn.title =
       this.tool === 'ends'
         ? 'Suggest ends: mark every spot on the frame where a missing end gives a solution (tap again to stop)'
-        : `Suggest ${this.tool === 'tiles' ? 'black tiles' : 'walls'}: the change (${this.tool === 'tiles' ? 'a tile or pair added, or a tile moved' : 'a wall added, taken away or moved'}) after which a player needs the most hints with the chosen rules (takes a moment; tap again to stop)`;
+        : `Suggest ${this.tool === 'tiles' ? 'black tiles' : 'walls'}: the change (${this.tool === 'tiles' ? 'a tile or pair added, or a tile moved' : 'a wall added, taken away or moved'}) after which the puzzle scores the most difficulty points with the chosen rules (takes a moment; tap again to stop)`;
     this.suggestBtn.classList.toggle('busy', !!this.suggestRun);
     this.gridBtn.setAttribute('aria-pressed', String(this.gridEdit));
     this.simplifyBtn.setAttribute('aria-pressed', String(!!this.simplifyGoal));

@@ -30,22 +30,22 @@ describe('library', () => {
     expect(rows.map((r) => r.entry.id)).toEqual(['s', 'm']);
     expect(rows.map((r) => r.oneShot)).toEqual([true, false]);
     // Not rated yet.
-    expect(rows[1]).toMatchObject({ name: 'My little path', solved: false, hints: undefined, unique: undefined, segments: undefined });
+    expect(rows[1]).toMatchObject({ name: 'My little path', solved: false, points: undefined, unique: undefined, segments: undefined });
   });
 
-  test('a rating fills in hints and the solution', () => {
-    const r = libraryRows(storage, { [encodePuzzle(mine)]: { v: RATING_VERSION, unique: true, hints: 2, segments: [1, 2] } }).find((x) => x.entry.id === 'm')!;
-    expect(r).toMatchObject({ unique: true, hints: 2, segments: [1, 2] });
+  test('a rating fills in points and the solution', () => {
+    const r = libraryRows(storage, { [encodePuzzle(mine)]: { v: RATING_VERSION, unique: true, points: 2, segments: [1, 2] } }).find((x) => x.entry.id === 'm')!;
+    expect(r).toMatchObject({ unique: true, points: 2, segments: [1, 2] });
   });
 
   test('ratings are redone when from older rules, or without the lines a card shows', () => {
     expect(needsRating(undefined)).toBe(true);
-    expect(needsRating({ v: RATING_VERSION - 1, unique: true, hints: 1, segments: [1] })).toBe(true);
-    expect(needsRating({ v: RATING_VERSION, unique: true, hints: 1 })).toBe(true);
-    expect(needsRating({ v: RATING_VERSION, unique: true, hints: 1, segments: [1] })).toBe(false);
-    expect(needsRating({ v: RATING_VERSION, unique: false, hints: null })).toBe(true);
-    expect(needsRating({ v: RATING_VERSION, unique: false, hints: null, reach: { segments: [3], hints: 1 } })).toBe(true);
-    expect(needsRating({ v: RATING_VERSION, unique: false, hints: null, reach: { segments: [3], hints: 1, faint: [] } })).toBe(false);
+    expect(needsRating({ v: RATING_VERSION - 1, unique: true, points: 1, segments: [1] })).toBe(true);
+    expect(needsRating({ v: RATING_VERSION, unique: true, points: 1 })).toBe(true);
+    expect(needsRating({ v: RATING_VERSION, unique: true, points: 1, segments: [1] })).toBe(false);
+    expect(needsRating({ v: RATING_VERSION, unique: false })).toBe(true);
+    expect(needsRating({ v: RATING_VERSION, unique: false, reach: { segments: [3] } })).toBe(true);
+    expect(needsRating({ v: RATING_VERSION, unique: false, reach: { segments: [3], faint: [] } })).toBe(false);
   });
 });
 

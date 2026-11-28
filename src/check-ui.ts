@@ -43,7 +43,7 @@ export function attachUniquenessCheck(editor: EditorView): void {
   const rate = () => {
     stopRating();
     if (last?.status !== 'unique') return;
-    hints.textContent = 'Counting hints…';
+    hints.textContent = 'Counting points…';
     hints.classList.remove('hidden');
     const worker = new Worker(new URL('./rating.worker.ts', import.meta.url), { type: 'module' });
     rater = worker;
@@ -52,9 +52,9 @@ export function attachUniquenessCheck(editor: EditorView): void {
       worker.terminate();
       rater = null;
       if (!ev.data.rating.unique) return hints.classList.add('hidden');
-      const n = ev.data.rating.hints ?? 0;
-      const count = n ? `${n} hint${n === 1 ? '' : 's'}` : 'No hints';
-      hints.textContent = ev.data.rating.hintsStuck ? `${count}, then stuck` : count;
+      const n = ev.data.rating.points ?? 0;
+      const count = `${n} point${n === 1 ? '' : 's'}`;
+      hints.textContent = ev.data.rating.stuck ? `${count}, then stuck` : count;
     };
     worker.postMessage([encodePuzzle(editor.current)] satisfies RatingRequest);
   };

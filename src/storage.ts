@@ -55,12 +55,11 @@ const PACK_CACHE_KEY = 'bendyarrows.packcache.v1';
 /** The share-code format the stored codes were last rewritten to. */
 const CODE_FORMAT_KEY = 'bendyarrows.codeformat.v1';
 
-/** A level as the Packs tab worked it out: its solution, whether it's the only one, its hints and their replay (RATING_VERSION v). */
+/** A level as the Packs tab worked it out: its solution, whether it's the only one, its points and its hint replay (RATING_VERSION v). */
 export interface PackCacheEntry {
   v: number;
   segments: number[] | null;
   unique: boolean;
-  hints?: number;
   stuck?: boolean;
   points?: number;
   frames?: JourneyFrame[];
