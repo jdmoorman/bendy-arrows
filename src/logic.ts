@@ -960,6 +960,10 @@ export function hintPrompt(p: Puzzle, state: LogicState, d: Deduction): { cells:
     case 'trial':
       // The border's two tiles; the play view also shows the supposition's lines faintly and where it breaks.
       return { cells: sides, text: reasoning(d.why!) };
+    case 'balance':
+      // Without how a path end inside counts, or how often the path must get into the area:
+      // those are for the player to work out.
+      return { cells: d.cells ?? sides, text: reasoning(d.why!).replace(/ \(a path end inside it counts as a way in\)/, '').replace(/ It has to get into the area[^.]*\./, '') };
     case 'bottlenecks':
       // With a path end inside, that the crossing is the line already drawn is the player's to see.
       if (d.why?.includes('through the line already drawn')) {
