@@ -5,9 +5,11 @@ mod difficulty;
 mod generator;
 mod logic;
 mod model;
+mod pick;
 mod pool;
 mod rules;
 mod solver;
+mod strokes;
 
 use std::io::{BufRead, Write};
 
@@ -26,6 +28,22 @@ fn usage() -> ! {
       --max-obstacles N
       --seed N         first seed (each puzzle uses the next)
       --out FILE       append each result as it is found (default: stdout)
+
+  strokes              build single strokes wall by wall (research/stroke-gen)
+      --size WxH       one size (default: tall sizes of 40 to 81 tiles, by seed)
+      --black X        black tile share (default: 0, 0, .03 or .06 by seed)
+      --greedy | --random  how walls are chosen (default: mostly greedy, by seed)
+      --count, --seed, --out as gen
+  tile-strokes         generated black-tiles-only puzzles that draw in one stroke
+      --min N --max N  widths and heights (default 4 to 8)
+      --count, --seed, --out as gen
+  pick [files…]        pick a pack from finds (codes, one per line, or on stdin)
+      --count N        how many (default 50)
+      --max-walls N    (default 4)    --max-density X (default 0.2)
+      --min-hints N    (default 3)    --cousin N      (default 4)
+      --one-shot       rate them as one-shots
+      --taken FILES    comma-separated lists of levels whose families are skipped
+      --out FILE
 
   every command takes --threads N (default: all cores)"
     );
@@ -50,7 +68,7 @@ impl Args {
             let a = &args[i];
             if let Some(name) = a.strip_prefix("--") {
                 let takes = i + 1 < args.len() && !args[i + 1].starts_with("--");
-                let boolean = matches!(name, "minimal" | "one-shot");
+                let boolean = matches!(name, "minimal" | "one-shot" | "greedy" | "random");
                 if takes && !boolean {
                     flags.push((name.to_string(), args[i + 1].clone()));
                     i += 2;
@@ -231,11 +249,147 @@ fn cmd_gen(a: &Args) {
     }, |line| sink.line(line));
 }
 
+fn seed0(a: &Args) -> u64 {
+    a.num("seed").unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 % 1_000_000_000)
+}
+
+fn cmd_strokes(a: &Args) {
+    let mut sizes: Vec<(usize, usize)> = vec![];
+    if a.has("size") {
+        sizes.push(a.size((7, 7)));
+    } else {
+        for w in 5..=9 {
+            for h in w..=2 * w {
+                if (40..=81).contains(&(w * h)) {
+                    sizes.push((w, h));
+                }
+            }
+        }
+    }
+    let black: Option<f64> = a.num("black");
+    let sink = Sink::new(a.get("out"));
+    pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
+        let (w, h) = sizes[seed as usize % sizes.len()];
+        let b = black.unwrap_or([0.0, 0.0, 0.03, 0.06][(seed >> 5) as usize % 4]);
+        let greedy = if a.has("greedy") { true } else if a.has("random") { false } else { (seed >> 7) % 4 != 0 };
+        let p = strokes::stroke_puzzle(w, h, seed, b, greedy)?;
+        let s = strokes::single_stroke(&p, false)?;
+        let m = logic::search_metrics(&p, &logic::Opts::default());
+        Some(format!(
+            "{{\"seed\":{},\"code\":\"{}\",\"size\":\"{}x{}\",\"decisions\":{},\"walls\":{},\"black\":{},\"crux\":{},\"greedy\":{}}}",
+            seed,
+            codec::encode(&p, 0),
+            p.w,
+            p.h,
+            s.decisions,
+            p.walls.len(),
+            p.blocked.len(),
+            m.tightest.round(),
+            greedy
+        ))
+    }, |line| sink.line(line));
+}
+
+fn cmd_tile_strokes(a: &Args) {
+    use generator::*;
+    let (lo, hi): (usize, usize) = (a.num("min").unwrap_or(4), a.num("max").unwrap_or(8));
+    let mut sizes = vec![];
+    for w in lo..=hi {
+        for h in w..=hi {
+            sizes.push((w, h));
+        }
+    }
+    let seen = std::sync::Mutex::new(model::FxSet::<String>::default());
+    let sink = Sink::new(a.get("out"));
+    pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
+        let (w, h) = sizes[seed as usize % sizes.len()];
+        let opts = GenOpts {
+            w,
+            h,
+            difficulties: vec![difficulty::Difficulty::Easy, difficulty::Difficulty::Medium, difficulty::Difficulty::Hard],
+            clues: Clues::Tiles,
+            minimal: true,
+            max_obstacles: None,
+            black_density: None,
+            attempts: Some(1),
+            seed,
+        };
+        let r = generate(&opts, &|| false)?;
+        let q = model::tall(&r.puzzle);
+        if !q.walls.is_empty() {
+            return None;
+        }
+        let code = codec::encode(&q, 0);
+        if !seen.lock().unwrap().insert(code.clone()) {
+            return None;
+        }
+        let s = strokes::single_stroke(&q, true)?;
+        Some(format!("{{\"seed\":{},\"code\":\"{}\",\"size\":\"{}x{}\",\"hard\":{},\"decisions\":{},\"black\":{}}}", seed, code, q.w, q.h, s.hard, s.decisions, q.blocked.len()))
+    }, |line| sink.line(line));
+}
+
+/// Puzzle codes from files (or stdin), one per line.
+fn codes_from(files: &[String]) -> Vec<String> {
+    let text: Vec<String> = if files.is_empty() {
+        std::io::stdin().lock().lines().map_while(Result::ok).collect()
+    } else {
+        files
+            .iter()
+            .flat_map(|f| std::fs::read_to_string(f).unwrap_or_else(|e| {
+                eprintln!("can't read {f}: {e}");
+                std::process::exit(1)
+            }).lines().map(str::to_string).collect::<Vec<_>>())
+            .collect()
+    };
+    // A JSON line's "code", or a code (or #p= link) leading the line.
+    text.iter()
+        .filter_map(|l| match l.find("\"code\":\"") {
+            Some(i) => codec::code_in(&l[i + 8..]),
+            None => codec::code_in(l),
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn cmd_pick(a: &Args) {
+    let o = pick::PickOpts {
+        count: a.num("count").unwrap_or(50),
+        max_walls: a.num("max-walls").unwrap_or(4),
+        max_density: a.num("max-density").unwrap_or(0.2),
+        min_hints: a.num("min-hints").unwrap_or(3),
+        cousin: a.num("cousin").unwrap_or(4),
+        one_shot: a.has("one-shot"),
+    };
+    let taken: Vec<model::Puzzle> = a.get("taken").map_or(vec![], |t| {
+        codes_from(&t.split(',').map(str::to_string).collect::<Vec<_>>()).iter().filter_map(|c| codec::decode(c).ok()).collect()
+    });
+    let mut keys: model::FxSet<String> = taken.iter().map(pick::key).collect();
+    let mut finds = vec![];
+    for c in codes_from(&a.rest) {
+        let Ok(p) = codec::decode(&c) else { continue };
+        if keys.insert(pick::key(&p)) {
+            finds.push(p);
+        }
+    }
+    let found = finds.len();
+    let cands: Vec<pick::Cand> = pool::map(a.threads(), finds, |p| pick::candidate(&p, &o)).into_iter().flatten().collect();
+    let ncand = cands.len();
+    let (families, picks) = pick::pick(cands, &taken, &o);
+    let sink = Sink::new(a.get("out"));
+    sink.line(&format!("# {found} finds, {ncand} candidates, {families} families not taken"));
+    for c in picks {
+        sink.line(&format!("{}\t{}", c.code, c.facts));
+    }
+}
+
 fn main() {
     let a = Args::parse();
     match a.cmd.as_str() {
         "rate" => cmd_rate(&a),
         "gen" => cmd_gen(&a),
+        "strokes" => cmd_strokes(&a),
+        "tile-strokes" => cmd_tile_strokes(&a),
+        "pick" => cmd_pick(&a),
         _ => usage(),
     }
 }
