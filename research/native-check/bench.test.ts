@@ -9,6 +9,9 @@ import { strokePuzzle } from '../stroke-gen/generate';
 /**
  * TS timings for the speed comparison with ba: each job over seeds 1..N, with how many puzzles it
  * found. Output: native-check/bench-ts.json. Run `node research/native-check/bench.mjs` after.
+ * For the TS on several cores, research/native-check/bench-ts.mjs runs this as one process per
+ * core: BENCH_SHARD=i/k takes seeds with seed % k == i (into bench-ts-shard-i.json), and
+ * BENCH_JOB picks one job.
  */
 const OUT = 'research/out/native-check';
 const tall = <T extends { w: number; h: number }>(p: T) => (p.w > p.h ? transformPuzzle(p as never, 'rotateRight') : p);
@@ -16,10 +19,13 @@ const tall = <T extends { w: number; h: number }>(p: T) => (p.w > p.h ? transfor
 test('native-check bench', () => {
   mkdirSync(OUT, { recursive: true });
   const results: Record<string, { seeds: number; finds: number; ms: number }> = {};
+  const [shard, shards] = (process.env.BENCH_SHARD ?? '0/1').split('/').map(Number);
+  const job = process.env.BENCH_JOB;
   const time = (name: string, seeds: number, f: (seed: number) => boolean) => {
+    if (job && job !== name) return;
     const t = performance.now();
     let finds = 0;
-    for (let seed = 1; seed <= seeds; seed++) if (f(seed)) finds++;
+    for (let seed = 1; seed <= seeds; seed++) if (seed % shards === shard && f(seed)) finds++;
     results[name] = { seeds, finds, ms: performance.now() - t };
   };
   const gen = (w: number, h: number, clues: ClueKind, minimal: boolean) => (seed: number) => {
@@ -55,5 +61,5 @@ test('native-check bench', () => {
       return false;
     }
   });
-  writeFileSync(`${OUT}/bench-ts.json`, JSON.stringify(results, null, 1));
+  writeFileSync(process.env.BENCH_SHARD ? `${OUT}/bench-ts-shard-${shard}.json` : `${OUT}/bench-ts.json`, JSON.stringify(results, null, 1));
 }, 3_600_000);

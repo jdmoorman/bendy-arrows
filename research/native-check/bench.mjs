@@ -3,6 +3,11 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 const ts = JSON.parse(readFileSync('research/out/native-check/bench-ts.json', 'utf8'));
+// The TS on every core (bench-ts.mjs), if timed.
+let tsAll = {};
+try {
+  tsAll = JSON.parse(readFileSync('research/out/native-check/bench-ts-all.json', 'utf8'));
+} catch {}
 const args = {
   'gen 6x6 mixed': ['gen', '--size', '6x6', '--clues', 'mixed'],
   'gen 7x7 walls minimal': ['gen', '--size', '7x7', '--clues', 'walls', '--minimal'],
@@ -15,9 +20,12 @@ const run = (a, finds, threads) => {
   return performance.now() - t;
 };
 const s = (ms) => `${(ms / 1000).toFixed(2)}s`;
-console.log(`job | finds | TS | ba 1 thread | ba ${cpus().length} threads | speedup 1 / all`);
+const k = cpus().length;
+console.log(`job | finds | TS 1 | ba 1 | speedup | TS ${k} | ba ${k} | speedup`);
 for (const [name, r] of Object.entries(ts)) {
   const one = run(args[name], r.finds, 1);
-  const all = run(args[name], r.finds, cpus().length);
-  console.log(`${name} | ${r.finds}/${r.seeds} | ${s(r.ms)} | ${s(one)} | ${s(all)} | ${(r.ms / one).toFixed(1)}× / ${(r.ms / all).toFixed(1)}×`);
+  const all = run(args[name], r.finds, k);
+  const ta = tsAll[name];
+  const par = ta ? `${s(ta.ms)} | ${s(all)} | ${(ta.ms / all).toFixed(1)}×` : `- | ${s(all)} | -`;
+  console.log(`${name} | ${r.finds}/${r.seeds} | ${s(r.ms)} | ${s(one)} | ${(r.ms / one).toFixed(1)}× | ${par}`);
 }
