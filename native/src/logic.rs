@@ -66,8 +66,8 @@ impl Rules {
     }
 }
 
-/// Area sources for Checkerboard balance, as bits: mincut 1, mincut2 2, mincut3 4.
-pub const ALL_SOURCES: u8 = 7;
+/// Area sources for Checkerboard balance, as bits: mincut 1, mincut2 2.
+pub const ALL_SOURCES: u8 = 3;
 
 #[derive(Clone, Debug)]
 pub struct Opts {
@@ -145,7 +145,6 @@ const OBVIOUS_LOOP: usize = 6;
 const TRIAL_MAX_TILES: usize = 150;
 const MAX_CUTS: usize = 4000;
 const TWO_EXIT_AREA: usize = 30;
-const THREE_EXIT_AREA: usize = 16;
 
 #[inline]
 fn other(p: &Puzzle, e: usize, c: usize) -> usize {
@@ -548,7 +547,6 @@ struct Matcher<'a> {
     stamp: u32,
     skip: isize,
     skip2: isize,
-    skip3: isize,
     within: Option<(&'a [u32], u32)>,
     in_area: Vec<u32>,
     mark: u32,
@@ -561,11 +559,11 @@ impl<'a> Matcher<'a> {
         self.partner[a] = b;
     }
     fn augment(&mut self, t: usize, within: Option<(&[u32], u32)>) -> bool {
-        let (skip, skip2, skip3) = (self.skip, self.skip2, self.skip3);
+        let (skip, skip2) = (self.skip, self.skip2);
         for i in t * STRIDE..t * STRIDE + self.deg[t] as usize {
             let l = self.links[i];
             let v = l.via as isize;
-            if v == skip || v == skip2 || v == skip3 {
+            if v == skip || v == skip2 {
                 continue;
             }
             let m = l.to as usize;
@@ -595,7 +593,7 @@ impl<'a> Matcher<'a> {
     }
     /// The area grown from x (into `self.area`), or false if there is none.
     #[allow(clippy::too_many_arguments)]
-    fn grow(&mut self, x: usize, y: isize, e: isize, e2: isize, e3: isize, max: usize, partial: bool) -> bool {
+    fn grow(&mut self, x: usize, y: isize, e: isize, e2: isize, max: usize, partial: bool) -> bool {
         self.mark += 1;
         let mark = self.mark;
         self.in_area[x] = mark;
@@ -613,7 +611,7 @@ impl<'a> Matcher<'a> {
                 for j in t * STRIDE..t * STRIDE + self.deg[t] as usize {
                     let l = self.links[j];
                     let v = l.via as isize;
-                    if v == e || v == e2 || v == e3 {
+                    if v == e || v == e2 {
                         continue;
                     }
                     let m = l.to as usize;
@@ -683,7 +681,7 @@ fn one_exit_areas(
     adj: &[Vec<usize>],
     limit: usize,
     visit: &mut dyn FnMut(Vec<usize>) -> Option<Contra>,
-    ways: usize,
+    two_ways: bool,
 ) -> Option<Contra> {
     let n = p.n();
     let total = n + 2;
@@ -746,7 +744,6 @@ fn one_exit_areas(
         stamp: 0,
         skip: -1,
         skip2: -1,
-        skip3: -1,
         within: None,
         in_area: vec![0; total],
         mark: 0,
@@ -776,6 +773,7 @@ fn one_exit_areas(
         visit(tiles)
     };
     let mut more: Vec<(usize, usize, usize)> = Vec::new();
+    let mut same = Same::default();
     for bi in 0..borders.len() {
         let (e, a, b) = borders[bi];
         m.skip = e as isize;
@@ -789,18 +787,18 @@ fn one_exit_areas(
             }
         }
         for (x, y) in [(a, b), (b, a)] {
-            if ways == 1 {
+            if !two_ways {
                 if m.partner[x] < 0 {
                     continue;
                 }
-                if m.grow(x, y as isize, e as isize, -1, -1, limit, false) {
+                if m.grow(x, y as isize, e as isize, -1, limit, false) {
                     if let Some(bad) = try_area(&m.area, visit) {
                         return Some(bad);
                     }
                 }
                 continue;
             }
-            if !m.grow(x, -1, e as isize, -1, -1, 2 * limit, true) {
+            if !m.grow(x, -1, e as isize, -1, 2 * limit, true) {
                 continue;
             }
             reach_mark += 1;
@@ -839,79 +837,35 @@ fn one_exit_areas(
             // is (it wasn't a matched pair, and x stays matched), and the area grown without taking
             // it away never looked out from its tile, growing again gives the very same area. So
             // that area (`same`) is grown once and tried once.
-            let mut same = Same::default();
-            let skip_same = |m: &mut Matcher, same: &mut Same, u: usize, z: usize, s2: isize| -> Option<bool> {
-                if m.partner[u] == z as isize || m.partner[x] < 0 {
-                    return None;
-                }
-                if !same.made {
-                    same.made = true;
-                    same.ok = m.grow(x, y as isize, e as isize, s2, -1, limit, false);
-                    same.stamp += 1;
-                    for &t in &m.area[..m.stop] {
-                        same.looked[t] = same.stamp;
-                    }
-                    same.area.clear();
-                    same.area.extend_from_slice(&m.area);
-                }
-                if same.looked[u] == same.stamp {
-                    return None;
-                }
-                let first = same.ok && !same.tried;
-                same.tried = true;
-                Some(first)
-            };
-            if ways == 2 {
-                same.reset(total);
-            }
-            for i in 0..more.len() {
-                let base = m.undo.len();
-                let mut bad = None;
-                if ways == 2 {
-                    if let Some(first) = skip_same(&mut m, &mut same, more[i].0, more[i].1, -1) {
-                        if first {
-                            bad = try_area(&same.area, visit);
+            same.reset(total);
+            for &(u, z, v) in &more {
+                if m.partner[u] != z as isize && m.partner[x] >= 0 {
+                    if !same.made {
+                        same.made = true;
+                        same.ok = m.grow(x, y as isize, e as isize, -1, limit, false);
+                        same.stamp += 1;
+                        for &t in &m.area[..m.stop] {
+                            same.looked[t] = same.stamp;
                         }
-                        if bad.is_some() {
-                            return bad;
+                        same.area.clear();
+                        same.area.extend_from_slice(&m.area);
+                    }
+                    if same.looked[u] != same.stamp {
+                        if same.ok && !same.tried {
+                            same.tried = true;
+                            if let Some(bad) = try_area(&same.area, visit) {
+                                return Some(bad);
+                            }
                         }
                         continue;
                     }
                 }
-                m.skip2 = more[i].2 as isize;
-                mend(&mut m, more[i].0, more[i].1);
-                if ways == 2 {
-                    if m.partner[x] >= 0 {
-                        let s2 = m.skip2;
-                        if m.grow(x, y as isize, e as isize, s2, -1, limit, false) {
-                            bad = try_area(&m.area, visit);
-                        }
-                    }
-                } else {
-                    same.reset(total);
-                    for k in i + 1..more.len() {
-                        if bad.is_some() {
-                            break;
-                        }
-                        let s2 = m.skip2;
-                        if let Some(first) = skip_same(&mut m, &mut same, more[k].0, more[k].1, s2) {
-                            if first {
-                                bad = try_area(&same.area, visit);
-                            }
-                            continue;
-                        }
-                        let base3 = m.undo.len();
-                        m.skip3 = more[k].2 as isize;
-                        mend(&mut m, more[k].0, more[k].1);
-                        if m.partner[x] >= 0 {
-                            let (s2, s3) = (m.skip2, m.skip3);
-                            if m.grow(x, y as isize, e as isize, s2, s3, limit, false) {
-                                bad = try_area(&m.area, visit);
-                            }
-                        }
-                        m.skip3 = -1;
-                        m.rollback(base3);
-                    }
+                let base = m.undo.len();
+                m.skip2 = v as isize;
+                mend(&mut m, u, z);
+                let mut bad = None;
+                if m.partner[x] >= 0 && m.grow(x, y as isize, e as isize, v as isize, limit, false) {
+                    bad = try_area(&m.area, visit);
                 }
                 m.skip2 = -1;
                 m.rollback(base);
@@ -997,7 +951,7 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
     let checker = enabled.has(Balance);
     if checker {
         let limit = max_area.min(cells.len() - 1).min((p.w * p.h - 1) / 2);
-        let kinds = [(1u8, limit), (2u8, limit.min(TWO_EXIT_AREA)), (4u8, limit.min(THREE_EXIT_AREA))];
+        let kinds = [(1u8, limit), (2u8, limit.min(TWO_EXIT_AREA))];
         let mut with_closed = Vec::new();
         let mut adj_closed: Vec<Vec<usize>> = vec![Vec::new(); n];
         for e in 0..p.edge_count() {
@@ -1028,7 +982,7 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
             for g in 0..(if two { 2 } else { 1 }) {
                 let (es, ad) = if g == 0 { (&edges, &adj) } else { (&with_closed, &adj_closed) };
                 let mut visit = |area: Vec<usize>| balance(p, st, need, &cells, &adj, max_area, area, &mut out);
-                if let Some(bad) = one_exit_areas(p, &cells, es, ad, cap, &mut visit, k + 1) {
+                if let Some(bad) = one_exit_areas(p, &cells, es, ad, cap, &mut visit, k == 1) {
                     return Err(bad);
                 }
             }

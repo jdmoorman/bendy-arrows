@@ -217,9 +217,9 @@ function closedBorders(p: Puzzle, state: LogicState, need: Int8Array): Set<numbe
 }
 
 /** Everything the rules can conclude from a state (each deduction is new). */
-/** Where Checkerboard balance looks for areas to check: one, two or three ways out on one colour. */
-export type AreaSource = 'mincut' | 'mincut2' | 'mincut3';
-export const AREA_SOURCES: AreaSource[] = ['mincut', 'mincut2', 'mincut3'];
+/** Where Checkerboard balance looks for areas to check: one or two ways out on one colour. */
+export type AreaSource = 'mincut' | 'mincut2';
+export const AREA_SOURCES: AreaSource[] = ['mincut', 'mincut2'];
 
 export interface LogicOptions {
   /** Only use Checkerboard balance on areas of at most this many tiles. */
@@ -1423,8 +1423,6 @@ function bridges(n: number, cells: number[], adj: number[][], other: (e: number,
 const MAX_CUTS = 4000;
 /** Largest area with two ways out on one colour the min-cut search tries (see `oneExitAreas`). */
 const TWO_EXIT_AREA = 30;
-/** ...and with three. */
-const THREE_EXIT_AREA = 16;
 /**
  * Areas whose tiles of one colour have only one border out between them, found with a matching
  * (a min cut), each passed to `visit` (which may stop the search by returning a contradiction).
@@ -1449,12 +1447,13 @@ const THREE_EXIT_AREA = 16;
  * then has a way out through a made-up tile, as Checkerboard balance counts it. The areas passed
  * on are their real tiles (any area is safe to try: `visit` works out what really follows).
  *
- * With `ways` of 2 or 3, areas whose tiles of x's colour have a second (and third) way out
- * instead, borders e2 (and e3): such an area is a group like the above in the board without
- * them all, and the matching is mended for each just as for e (only among the tiles the growth
- * from x reaches, to keep it quick). Each one tried is a border from a tile of x's colour that
- * growth reaches. Checkerboard balance then says (when the other colour already has that many
- * lines out) that the path uses every way out and crosses no more on the other colour.
+ * With `twoWays`, areas whose tiles of x's colour have a second way out instead, a border e2:
+ * such an area is a group like the above in the board without both, and the matching is mended
+ * for e2 just as for e (only among the tiles the growth from x reaches, to keep it quick). Each
+ * one tried is a border from a tile of x's colour that growth reaches. Checkerboard balance then
+ * says (when the other colour already has two lines out) that the path uses both ways out and
+ * crosses no more on the other colour. (Three ways out were tried too, but never changed a
+ * rating or a hint.)
  */
 function oneExitAreas(
   p: Puzzle,
@@ -1464,7 +1463,7 @@ function oneExitAreas(
   other: (e: number, c: number) => number,
   limit: number,
   visit: (area: number[]) => Contradiction | null,
-  ways = 1,
+  twoWays = false,
 ): Contradiction | null {
   const n = cellCount(p);
   // Tiles n and n + 1 are the made-up ones; borders from edgeCount(p) on are made-up ones.
@@ -1513,15 +1512,14 @@ function oneExitAreas(
   const tried = new Int32Array(total);
   let stamp = 0;
   let skip = -1;
-  // While re-pairing for an area with more ways out: its second and third borders, and the tiles allowed.
+  // While re-pairing for an area with two ways out: its second border, and the tiles allowed.
   let skip2 = -1;
-  let skip3 = -1;
   let within: Int32Array | null = null;
   let withinMark = 0;
   const augment = (t: number): boolean => {
     const ns = nbr[t];
     for (let i = 0; i < ns.length; i++) {
-      if (via[t][i] === skip || via[t][i] === skip2 || via[t][i] === skip3) continue;
+      if (via[t][i] === skip || via[t][i] === skip2) continue;
       const m = ns[i];
       if (within && within[m] !== withinMark) continue;
       if (tried[m] === stamp) continue;
@@ -1544,11 +1542,11 @@ function oneExitAreas(
   const inArea = new Int32Array(total);
   let mark = 0;
   /**
-   * The area grown from x without borders e, e2 and e3 (-1 for none), or null if it reaches y
+   * The area grown from x without borders e and e2 (-1 for none), or null if it reaches y
    * (-1 for none), a tile with no partner, or more than `max` real tiles. With `partial`, every
    * tile it reaches, going past tiles with no partner and stopping when it gets too big.
    */
-  const grow = (x: number, y: number, e: number, e2: number, e3: number, max: number, partial = false): number[] | null => {
+  const grow = (x: number, y: number, e: number, e2: number, max: number, partial = false): number[] | null => {
     mark++;
     inArea[x] = mark;
     const area = [x];
@@ -1564,7 +1562,7 @@ function oneExitAreas(
       if (shaded[t] === shaded[x]) {
         const ns = nbr[t];
         for (let j = 0; j < ns.length; j++) {
-          if (via[t][j] === e || via[t][j] === e2 || via[t][j] === e3) continue;
+          if (via[t][j] === e || via[t][j] === e2) continue;
           if (ns[j] === y) return null;
           add(ns[j]);
         }
@@ -1605,18 +1603,18 @@ function oneExitAreas(
       [a, b],
       [b, a],
     ]) {
-      if (ways === 1) {
+      if (!twoWays) {
         if (partner[x] < 0) continue;
-        const bad = tryArea(grow(x, y, e, -1, -1, limit));
+        const bad = tryArea(grow(x, y, e, -1, limit));
         if (bad) return bad;
         continue;
       }
       // Every tile the growth from x reaches, y too (up to twice the limit).
-      const reach = grow(x, -1, e, -1, -1, 2 * limit, true);
+      const reach = grow(x, -1, e, -1, 2 * limit, true);
       if (!reach) continue;
       reachMark++;
       for (const t of reach) inReach[t] = reachMark;
-      // The other ways out: borders from a tile of x's colour to one of the other, both reached.
+      // The other way out: borders from a tile of x's colour to one of the other, both reached.
       const more: number[] = [];
       for (const u of reach) {
         if (shaded[u] !== shaded[x]) continue;
@@ -1649,18 +1647,7 @@ function oneExitAreas(
         const base = undo.length;
         skip2 = more[i + 2];
         mend(more[i], more[i + 1]);
-        let bad: Contradiction | null = null;
-        if (ways === 2) bad = partner[x] >= 0 ? tryArea(grow(x, y, e, skip2, -1, limit)) : null;
-        else {
-          for (let k = i + 3; k < more.length && !bad; k += 3) {
-            const base3 = undo.length;
-            skip3 = more[k + 2];
-            mend(more[k], more[k + 1]);
-            bad = partner[x] >= 0 ? tryArea(grow(x, y, e, skip2, skip3, limit)) : null;
-            skip3 = -1;
-            rollback(base3);
-          }
-        }
+        const bad = partner[x] >= 0 ? tryArea(grow(x, y, e, skip2, limit)) : null;
         skip2 = -1;
         rollback(base);
         if (bad) return bad;
@@ -1873,16 +1860,15 @@ function areaRules(
   const checkArea = (area: number[]): Contradiction | null => (checker ? balance(area) : null);
 
   // Checkerboard balance tries first the areas whose tiles of one colour have only one border
-  // out between them, then two, then three. Each extra way out makes an area about twice as
-  // hard to spot, so once some kind finds a move, the next only looks for areas under half the
-  // size (area x 2 for two ways out, x 4 for three, must beat the best found so far).
+  // out between them, then two. The extra way out makes an area about twice as hard to spot, so
+  // once areas with one find a move, those with two only look for areas under half the size
+  // (area x 2 must beat the best found so far).
   if (checker) {
     // Areas Checkerboard balance can't use (see `balance`) stop the search early.
     const limit = Math.min(balanceMaxArea, cells.length - 1, Math.floor((p.w * p.h - 1) / 2));
     const kinds: [AreaSource, number][] = [
       ['mincut', limit],
       ['mincut2', Math.min(limit, TWO_EXIT_AREA)],
-      ['mincut3', Math.min(limit, THREE_EXIT_AREA)],
     ];
     // The search runs on the board as it is, and again with the borders of full tiles left in:
     // a full tile can then join an area (as the start of a one-shot's stroke, with its line out).
@@ -1906,7 +1892,7 @@ function areaRules(
       if (!use.has(kind) || cap < 2) continue;
       const before = out.length;
       for (const [es, ad] of graphs) {
-        const bad = oneExitAreas(p, cells, es, ad, other, cap, checkArea, k + 1);
+        const bad = oneExitAreas(p, cells, es, ad, other, cap, checkArea, k === 1);
         if (bad) return bad;
       }
       for (let i = before; i < out.length; i++) if (counts(out[i])) best = Math.min(best, out[i].cells!.length * cost);

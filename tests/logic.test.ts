@@ -377,10 +377,10 @@ describe('area sources', async () => {
       expect(deductions(q, empty(), ['bottlenecks'], { areaSources: [] }).length, s.name).toBe(all);
     }
   });
-  test('two or three ways out only beat a one-way-out move by being under half (a quarter) its size', () => {
+  test('two ways out only beat a one-way-out move by being under half its size', () => {
     for (const s of SAMPLES.filter((x) => !x.group).slice(0, 20)) {
       const q = decodePuzzle(s.code);
-      const size = (src: ('mincut' | 'mincut2' | 'mincut3')[]) => Math.min(Infinity, ...deductions(q, empty(), ['balance'], { areaSources: src }).map((d) => d.cells!.length));
+      const size = (src: ('mincut' | 'mincut2')[]) => Math.min(Infinity, ...deductions(q, empty(), ['balance'], { areaSources: src }).map((d) => d.cells!.length));
       const one = size(['mincut']);
       const all = deductions(q, empty(), ['balance']).map((d) => d.cells!.length);
       const fromOne = new Set(deductions(q, empty(), ['balance'], { areaSources: ['mincut'] }).map((d) => d.cells!.length));

@@ -8,10 +8,10 @@ import { isOneShot } from '../../src/model';
 import { SAMPLES } from '../../tests/samples';
 import { outPath, record } from '../out';
 
-// Checkerboard balance from the min-cut cascade alone (one, two, then three ways out) against
+// Checkerboard balance from the min-cut cascade alone (one, then two ways out) against
 // every kind of area (run at the commit before the other kinds went): which hint journeys and ratings change, which puzzles get stuck, and the cost.
 const NAME = 'balance/mincut-only.txt';
-const ONLY: LogicOptions = { areaSources: ['mincut', 'mincut2', 'mincut3'] };
+const ONLY: LogicOptions = { areaSources: ['mincut', 'mincut2'] };
 const OLD: LogicOptions = { areaSources: ['mincut', 'mincut2', 'cuts', 'cuts3', 'rects', 'rooms', 'chains'] };
 
 test('min-cut cascade only', () => {
