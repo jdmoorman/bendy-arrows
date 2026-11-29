@@ -523,6 +523,62 @@ impl Bridges {
     }
 }
 
+/// A label per border (indexed by edge) from the cycles through it: each border off a spanning
+/// tree gets a random label, and a tree border the XOR of the labels of the borders whose cycle
+/// runs through it. Bridges get 0, and two other borders form a cut exactly when their labels
+/// are the same (and two that don't may share a label only by a rare accident).
+fn cycle_labels(p: &Puzzle, cells: &[usize], adj: &[Vec<usize>], edges: &[usize]) -> Vec<u64> {
+    let n = adj.len();
+    let mut label = vec![0u64; p.edge_count()];
+    let mut up = vec![usize::MAX; n];
+    let mut seen = vec![false; n];
+    let mut order: Vec<usize> = Vec::with_capacity(cells.len());
+    for &s in cells {
+        if seen[s] {
+            continue;
+        }
+        seen[s] = true;
+        let from = order.len();
+        order.push(s);
+        let mut i = from;
+        while i < order.len() {
+            let c = order[i];
+            for &e in &adj[c] {
+                let m = other(p, e, c);
+                if !seen[m] {
+                    seen[m] = true;
+                    up[m] = e;
+                    order.push(m);
+                }
+            }
+            i += 1;
+        }
+    }
+    let mut acc = vec![0u64; n];
+    for &e in edges {
+        let (a, b) = p.edge_cells(e);
+        if up[a] == e || up[b] == e {
+            continue;
+        }
+        // splitmix64 of the border, never 0.
+        let mut z = (e as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        let r = (z ^ (z >> 31)) | 1;
+        label[e] = r;
+        acc[a] ^= r;
+        acc[b] ^= r;
+    }
+    for &c in order.iter().rev() {
+        let e = up[c];
+        if e != usize::MAX {
+            label[e] = acc[c];
+            acc[other(p, e, c)] ^= acc[c];
+        }
+    }
+    label
+}
+
 /// The matching search of logic.ts `oneExitAreas`.
 /// Most neighbours a node of the matching graph has: 4 tiles and a link to an end node.
 const STRIDE: usize = 6;
@@ -1002,11 +1058,23 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
     }
     let mut cuts: Vec<Vec<usize>> = bridges0.iter().map(|&g| vec![g]).collect();
     let mut seen: FxSet<(usize, usize)> = FxSet::default();
+    // Taking f away only makes new bridges of the borders g with {f, g} a cut, and those have
+    // f's cycle label: with no other border sharing it, the search below would add nothing.
+    let label = cycle_labels(p, &cells, &adj, &edges);
+    let mut shared: FxMap<u64, u32> = FxMap::default();
+    for &e in &edges {
+        if label[e] != 0 {
+            *shared.entry(label[e]).or_default() += 1;
+        }
+    }
     for &f in &edges {
         if cuts.len() > MAX_CUTS {
             break;
         }
         if st.segs.has(f) || is_bridge[f] {
+            continue;
+        }
+        if shared.get(&label[f]).is_none_or(|&k| k < 2) {
             continue;
         }
         br.find(&cells, f as u32);
