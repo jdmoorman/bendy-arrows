@@ -938,9 +938,9 @@ export function hintPrompt(p: Puzzle, state: LogicState, d: Deduction): { cells:
   };
   switch (d.rule) {
     case 'corners':
-      return { cells: [d.cell], text: 'This tile has only two ways in or out, at a right angle, so the path has a corner here.' };
     case 'passages':
-      return { cells: [d.cell], text: 'This tile is blocked on two opposite sides, and the path has to pass through it.' };
+      // (The same for both: which of the two it is, is for the player to see.)
+      return { cells: [d.cell], text: 'This tile is blocked on two sides, and the path has to pass through it.' };
     case 'continue':
       return {
         cells: [d.cell],
@@ -956,10 +956,16 @@ export function hintPrompt(p: Puzzle, state: LogicState, d: Deduction): { cells:
     case 'noFinish':
       return { cells: sides, text: 'A line between these tiles would join both ends of the path before every tile is used.' };
     case 'loopDodge':
-      return { cells: [d.cell], text: 'This tile has three ways out and needs two of them, but two of them lead to the two ends of one piece of the path.' };
+      return { cells: [d.cell], text: "If the path used two of this tile's borders, it would close a loop." };
     case 'trial':
       // The border's two tiles; the play view also shows the supposition's lines faintly and where it breaks.
       return { cells: sides, text: reasoning(d.why!) };
+    case 'bottlenecks':
+      // With a path end inside, that the crossing is the line already drawn is the player's to see.
+      if (d.why?.includes('through the line already drawn')) {
+        return { cells: d.cells ?? sides, text: 'This area connects to the rest of the board through only two borders, and one end of the path is inside it, so the path crosses just once.' };
+      }
+      return { cells: d.cells ?? sides, text: reasoning(d.why!) };
     case 'noSeal':
       return { cells: d.cells ?? sides, text: 'A line on a border beside these tiles would wall them off, and then the path could never reach them.' };
     default:
