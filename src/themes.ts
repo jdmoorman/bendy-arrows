@@ -27,6 +27,7 @@ export type ThemeTokens = Record<
   | 'error-edge'
   | 'hint'
   | 'hint-edge'
+  | 'hint-x'
   | 'hint-fill'
   | 'hint-fill-alt'
   | 'xmark'
@@ -70,6 +71,9 @@ export const THEMES = {
     'error-edge': '#c23a55',
     hint: '#b5e8a0',
     'hint-edge': '#7fbf66',
+    // A hint's X marks: a vivid green, bright enough for the highlighted tiles (the edge colour is
+    // too close) and plainly green beside the ordinary near-white X.
+    'hint-x': '#8cff5e',
     // The highlighted tiles a hint points to: strong enough to spot at a glance.
     'hint-fill': 'rgba(181, 232, 160, 0.6)',
     // Its shaded checkerboard tiles, for a Checkerboard balance hint: darker, as tile-alt is.
@@ -112,7 +116,9 @@ export const THEMES = {
     'path-gold-edge': '#a16207',
     'error-edge': '#9e1f3a',
     hint: '#b8e6a3',
-    'hint-edge': '#6aa852',
+    // Dark enough to stand out on the highlighted tiles, plain and checkerboard (about 4.4:1 and 3.5:1).
+    'hint-edge': '#356b25',
+    'hint-x': '#356b25',
     // The highlighted tiles a hint points to: strong enough to spot at a glance.
     'hint-fill': '#b6e39f',
     // Its shaded checkerboard tiles, for a Checkerboard balance hint: darker, as tile-alt is.

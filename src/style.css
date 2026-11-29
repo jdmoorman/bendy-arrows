@@ -1282,7 +1282,7 @@ img.icon {
   stroke: var(--hint-edge);
 }
 .xmark.hint {
-  stroke: var(--hint-edge);
+  stroke: var(--hint-x);
 }
 
 /* The Solver section's rows (Logic rules and One-shot; Reset, Back, Step and Easy rules): each shared evenly. */
