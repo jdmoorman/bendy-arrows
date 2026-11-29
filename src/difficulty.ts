@@ -8,8 +8,8 @@ import { edgeCount, isOneShot, type Puzzle } from './model';
  * each move of a player taking one hint after another from the empty board (for a one-shot,
  * along its stroke), by the rule each hint uses (see hintPoints).
  *   easy      (1)  up to 1 point;
- *   medium    (2)  up to 12;
- *   hard      (3)  up to 36;
+ *   medium    (2)  up to 11;
+ *   hard      (3)  up to 39;
  *   veryhard  (4)  more, or the hints get stuck.
  */
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'veryhard';
@@ -23,8 +23,8 @@ export interface HintCount {
 }
 
 export function difficultyOf(h: HintCount): Difficulty {
-  if (h.stuck || h.points > 36) return 'veryhard';
-  if (h.points > 12) return 'hard';
+  if (h.stuck || h.points > 39) return 'veryhard';
+  if (h.points > 11) return 'hard';
   return h.points > 1 ? 'medium' : 'easy';
 }
 
