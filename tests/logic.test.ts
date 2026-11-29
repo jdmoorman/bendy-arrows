@@ -444,6 +444,13 @@ describe('one-step trial', async () => {
       expect(d[0].segments.every((e) => sol.has(e)) && d[0].xs.every((e) => !sol.has(e)), code).toBe(true);
     }
   });
+  test('a one-shot trial uses Bottlenecks and No sealed areas: Harder One-Shots 2 finishes with checkerboard rules drawing lines only', async () => {
+    const { runStroke } = await import('../src/logic');
+    const p = decodePuzzle('B2c_6SFy3Ek_0EA');
+    const run = runStroke(p, [...ALL_RULES, TRIAL_RULE.id], undefined, { checkerboardLinesOnly: true });
+    expect(run.contradiction).toBeUndefined();
+    expect(run.solved).toBe(true);
+  });
 });
 
 describe('findStrokeHint', async () => {

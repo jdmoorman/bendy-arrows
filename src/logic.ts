@@ -315,27 +315,46 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
 const TRIAL_MAX_TILES = 150;
 
 /** The rules a trial runs: the quick, local ones. */
-const TRIAL_RULES: RuleId[] = ['corners', 'passages', 'continue', 'noLoops', 'noFinish'];
+const TRIAL_RULES: RuleId[] = ['corners', 'passages', 'continue', 'noLoops', 'noFinish', 'noSeal', 'bottlenecks'];
 
 /** How a state breaks, as far as the trial rules can tell. */
 type Break = { phrase: string; cells: number[]; state: LogicState };
 
 /**
  * Run the trial rules on a state, round after round (up to `maxRounds`), until they stall or the
- * state breaks: the state they reach, and how it broke (if it did).
+ * state breaks: the state they reach, and how it broke (if it did). With `tip` (a one-shot), the
+ * path first: while some rule puts a mark beside the path (the lines joined to `tip`), only those
+ * marks go down; the rest of the board only when there is nothing to do on the path.
  */
-function quickRun(p: Puzzle, start: LogicState, maxRounds: number): { state: LogicState; broke: Break | null } {
+function quickRun(p: Puzzle, start: LogicState, maxRounds: number, tip?: number): { state: LogicState; broke: Break | null } {
   let state = start;
   for (let i = 0; i < maxRounds; i++) {
+    // A one-shot's path never branches: if it would, going this way is wrong, whatever else follows.
+    const fork = tip === undefined ? undefined : branchTile(p, state.segments, tip);
+    if (fork !== undefined) return { state, broke: { phrase: FORK, cells: [fork], state } };
     const loop = earlyLoop(p, state);
     if (loop) return { state, broke: { phrase: 'the lines would close a loop too soon', cells: loop, state } };
     const finish = earlyFinish(p, state);
     if (finish) return { state, broke: { phrase: 'the path would reach its end too soon', cells: finish, state } };
     const sealed = sealedArea(p, state);
     if (sealed) return { state, broke: { phrase: sealed.phrase, cells: sealed.cells, state } };
-    const step = logicStep(p, state, TRIAL_RULES);
+    let an = analyse(p, state, TRIAL_SET);
+    const on = tip === undefined ? null : joinedTiles(p, state.segments, tip);
+    const beside = (e: number) => !!on && edgeCells(p, e).some((c) => on.has(c));
+    const fresh = (d: Deduction) => [...d.segments.filter((e) => !state.segments.has(e)), ...d.xs.filter((e) => !state.xs.has(e))];
+    if (on && an.kind === 'open') {
+      const atPath = an.deductions.filter((d) => fresh(d).some(beside));
+      if (atPath.length) an = { kind: 'open', deductions: atPath };
+    }
+    const step = stepFrom(p, state, an);
     if (step.contradiction) {
       const c = step.contradiction;
+      // Two rules (or one rule, two ways) at once: one draws a line where another puts an X.
+      const clash = an.kind === 'open' && c.reason === DISAGREE ? clashingBorder(state, an.deductions) : undefined;
+      if (clash !== undefined) {
+        const at = { segments: new Set([...state.segments, clash]), xs: state.xs };
+        return { state, broke: { phrase: i ? 'the quick rules would soon need a line and an X on the same border' : 'a border would need both a line and an X', cells: edgeCells(p, clash), state: at } };
+      }
       const phrase =
         c.reason === 'A tile has too many lines.'
           ? 'a tile would end up with too many lines'
@@ -344,27 +363,70 @@ function quickRun(p: Puzzle, start: LogicState, maxRounds: number): { state: Log
             : 'the rules would contradict each other';
       return { state, broke: { phrase: i ? `the quick rules would soon find that ${phrase}` : phrase, cells: c.cells ?? [c.cell], state } };
     }
-    if (step.solved || (!step.segments.length && !step.xs.length)) break;
-    state = applyStep(state, step);
+    if (step.solved || (!step.segments.length && !step.xs.length) || an.kind !== 'open') break;
+    // One mark a round, so the trial reads as a chain: the simplest deduction's first mark (one
+    // beside the path first). Rules that clash this round were caught above, all at once.
+    const d = simplest(an.deductions.filter((x) => fresh(x).length), HINT_ORDER)!;
+    const lines = d.segments.filter((e) => !state.segments.has(e));
+    const xs = d.xs.filter((e) => !state.xs.has(e));
+    const mark = [...lines.filter(beside), ...lines, ...xs.filter(beside), ...xs][0];
+    state = lines.includes(mark) ? { segments: new Set([...state.segments, mark]), xs: state.xs } : { segments: state.segments, xs: new Set([...state.xs, mark]) };
   }
   return { state, broke: null };
 }
 
+const TRIAL_SET = new Set(TRIAL_RULES);
+const DISAGREE = 'The rules disagree about a border.';
+/** A one-shot trial's path branching: said plainly, however far the path got. */
+const FORK = 'the rules would contradict each other';
+
+/** A border some deduction draws a line on while another (or the board) has an X there. */
+function clashingBorder(state: LogicState, ds: Deduction[]): number | undefined {
+  const xs = new Set([...state.xs, ...ds.flatMap((d) => d.xs)]);
+  return ds.flatMap((d) => d.segments).find((e) => xs.has(e));
+}
+
+/** The tiles joined to `tip` through lines (with `tip` itself). */
+function joinedTiles(p: Puzzle, segments: Iterable<number>, tip: number): Set<number> {
+  const joined = new Set([tip]);
+  const lines = [...segments];
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const e of lines) {
+      const [x, y] = edgeCells(p, e);
+      if (joined.has(x) === joined.has(y)) continue;
+      joined.add(x).add(y);
+      grew = true;
+    }
+  }
+  return joined;
+}
+
+/** A tile joined to `tip` through lines with more lines than it can have (the path branches there). */
+function branchTile(p: Puzzle, segments: Set<number>, tip: number): number | undefined {
+  const need = needs(p);
+  const degree = new Int32Array(cellCount(p));
+  for (const e of segments) for (const c of edgeCells(p, e)) degree[c]++;
+  return [...joinedTiles(p, segments, tip)].find((c) => degree[c] > need[c]);
+}
+
 /** Does this state break, as far as the trial rules can tell? Returns how. */
 function breaks(p: Puzzle, start: LogicState): Break | null {
-  return quickRun(p, start, 40).broke;
+  return quickRun(p, start, 2 * edgeCount(p) + 1).broke;
 }
 
 /**
  * A one-shot's version of `breaks`: from a supposition at the stroke's head, run the quick rules
- * over the whole board until they stall (or break), then keep only the lines joined (through
- * lines) to the head, dropping every other line and X mark they drew: only the path carried on
- * counts. Breaks if that path does; else again from it, while it grows.
+ * (the path first: see quickRun) until they stall (or break), then keep only the lines joined
+ * (through lines) to the head, dropping every other line and X mark they drew: only the path carried on
+ * counts. Breaks if that path does, or if the run broke at a tile of it (rules clashing there at
+ * once: a line and an X on one of its borders, too many lines into one of its tiles); else again
+ * from it, while it grows.
  */
 function strokeBreaks(p: Puzzle, start: LogicState, head: number): Break | null {
   let state = start;
   for (;;) {
-    const run = quickRun(p, state, edgeCount(p) + 1);
+    const run = quickRun(p, state, 2 * edgeCount(p) + 1, head);
     const joined = new Set([head]);
     const kept = new Set(state.segments);
     for (const e of kept) edgeCells(p, e).forEach((c) => joined.add(c));
@@ -380,8 +442,9 @@ function strokeBreaks(p: Puzzle, start: LogicState, head: number): Break | null 
       }
     }
     const next: LogicState = { segments: kept, xs: start.xs };
-    const broke = quickRun(p, next, 1).broke;
-    if (broke) return kept.size > start.segments.size + 1 ? { ...broke, phrase: `carrying the path on, ${broke.phrase}` } : broke;
+    const atPath = run.broke && run.broke.cells.some((c) => joined.has(c)) ? run.broke : null;
+    const broke = atPath ?? quickRun(p, next, 1, head).broke;
+    if (broke) return kept.size > start.segments.size + 1 && broke.phrase !== FORK ? { ...broke, phrase: `carrying the path on, ${broke.phrase}` } : broke;
     if (kept.size === state.segments.size) return null;
     state = next;
   }
@@ -604,7 +667,7 @@ function stepFrom(p: Puzzle, state: LogicState, an: Analysis): StepResult {
     if (addX.has(e) || state.xs.has(e)) {
       result.contradiction = {
         cell: edgeCells(p, e)[0],
-        reason: 'The rules disagree about a border.',
+        reason: DISAGREE,
         hint: 'Something is off: the highlighted tile has a border that must be both a line and an X — check your lines and X marks nearby.',
       };
       return result;
