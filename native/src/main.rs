@@ -5,6 +5,7 @@ mod difficulty;
 mod generator;
 mod logic;
 mod model;
+mod oneshot;
 mod pick;
 mod pool;
 mod rules;
@@ -36,6 +37,19 @@ fn usage() -> ! {
       --count, --seed, --out as gen
   tile-strokes         generated black-tiles-only puzzles that draw in one stroke
       --min N --max N  widths and heights (default 4 to 8)
+      --count, --seed, --out as gen
+  oneshot              one-shots built up hint by hint from the tail (no hidden path)
+      --size WxH       (default 7x7)
+      --difficulty easy|medium|hard  (default easy)
+      --place black|walls|both|grow  (default black)
+      --fill A-B       growing: share of the board to open (default 0.8-1)
+      --aim top|random points to aim for: the top of the band, or random within it
+                       (default top for hard, random otherwise)
+      --per-line X     hints expected per line left (default 1)
+      --lumpy          ask for 0-point or the dearest hints, not costs either side of the aim
+      --pairs          try pairs of placements whenever no single one gives the aim
+      --stepwise       judge placements by the next hint alone (default: rate the whole
+                       board until the hints stop, against the target's share)
       --count, --seed, --out as gen
   pick [files…]        pick a pack from finds (codes, one per line, or on stdin)
       --count N        how many (default 50)
@@ -328,6 +342,39 @@ fn cmd_tile_strokes(a: &Args) {
     }, |line| sink.line(line));
 }
 
+fn cmd_oneshot(a: &Args) {
+    use oneshot::*;
+    let (w, h) = a.size((7, 7));
+    let target = difficulty::Difficulty::parse(a.get("difficulty").unwrap_or("easy")).unwrap_or_else(|| usage());
+    let place = match a.get("place").unwrap_or("black") {
+        "black" => Place::Black,
+        "walls" => Place::Walls,
+        "both" => Place::Both,
+        "grow" => Place::Grow,
+        _ => usage(),
+    };
+    let fill = match a.get("fill") {
+        None => (0.8, 1.0),
+        Some(s) => {
+            let (x, y) = s.split_once('-').unwrap_or((s, s));
+            (x.parse().unwrap_or_else(|_| usage()), y.parse().unwrap_or_else(|_| usage()))
+        }
+    };
+    let aim_top = a.get("aim").map_or(target == difficulty::Difficulty::Hard, |s| s == "top");
+    let hints_per_line = a.get("per-line").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage()));
+    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), pairs: a.has("pairs"), whole: !a.has("stepwise") };
+    let sink = Sink::new(a.get("out"));
+    pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
+        let r = one_shot(&o, seed)?;
+        let q = model::tall(&r.puzzle);
+        let code = codec::encode(&q, target.level());
+        Some(format!(
+            "{{\"seed\":{},\"code\":\"{}\",\"size\":\"{}x{}\",\"difficulty\":\"{}\",\"points\":{},\"built\":{},\"hints\":{},\"black\":{},\"walls\":{}}}",
+            seed, code, q.w, q.h, target.name(), r.points, r.built, r.hints, q.blocked.len(), q.walls.len()
+        ))
+    }, |line| sink.line(line));
+}
+
 /// Puzzle codes from files (or stdin), one per line.
 fn codes_from(files: &[String]) -> Vec<String> {
     let text: Vec<String> = if files.is_empty() {
@@ -389,6 +436,7 @@ fn main() {
         "gen" => cmd_gen(&a),
         "strokes" => cmd_strokes(&a),
         "tile-strokes" => cmd_tile_strokes(&a),
+        "oneshot" => cmd_oneshot(&a),
         "pick" => cmd_pick(&a),
         _ => usage(),
     }
