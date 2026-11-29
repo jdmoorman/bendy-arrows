@@ -57,7 +57,7 @@ export const RULES: RuleInfo[] = [
   {
     id: 'balance',
     label: 'Checkerboard balance',
-    hint: 'The path alternates colours, so it crosses into an area with as many shaded tiles as white ones on shaded and white tiles equally often.',
+    hint: 'The path alternates colours, so it crosses into an area with as many dark tiles as light ones on dark and light tiles equally often.',
   },
 ];
 
@@ -129,18 +129,18 @@ function parityProblem(p: Puzzle): { shaded: number; white: number; wrongEnds: n
   const s = open.filter(shaded).length;
   const w = open.length - s;
   const ends = endpointCells(p).slice(0, 2);
-  const mix = `The board has ${s} shaded and ${w} white tiles`;
+  const mix = `The board has ${s} dark and ${w} light tiles`;
   // The path alternates colours: over every tile, the two colours differ by at most one, and an
   // odd count puts both ends on the commoner colour; an even one, one end on each.
   if (Math.abs(s - w) > 1) return { shaded: s, white: w, wrongEnds: [], why: `${mix}, but a path through every tile alternates colours, so they can differ by one at most.` };
   if (s !== w) {
     const wrong = ends.filter((c) => shaded(c) !== s > w);
     if (wrong.length) {
-      const common = s > w ? 'shaded' : 'white';
-      return { shaded: s, white: w, wrongEnds: wrong, why: `${mix}, so both ends of the path must be on ${common} tiles, but ${wrong.length === 1 ? 'one is' : 'both are'} on ${s > w ? 'white' : 'shaded'}.` };
+      const common = s > w ? 'dark' : 'light';
+      return { shaded: s, white: w, wrongEnds: wrong, why: `${mix}, so both ends of the path must be on ${common} tiles, but ${wrong.length === 1 ? 'one is' : 'both are'} on ${s > w ? 'light' : 'dark'}.` };
     }
   } else if (ends.length === 2 && shaded(ends[0]) === shaded(ends[1])) {
-    return { shaded: s, white: w, wrongEnds: ends, why: `${mix}, so one end of the path must be on each colour, but both are on ${shaded(ends[0]) ? 'shaded' : 'white'} tiles.` };
+    return { shaded: s, white: w, wrongEnds: ends, why: `${mix}, so one end of the path must be on each colour, but both are on ${shaded(ends[0]) ? 'dark' : 'light'} tiles.` };
   }
   return null;
 }
@@ -1600,7 +1600,7 @@ function areaRules(
       const nS = area.filter(shaded).length;
       const ends = endS + endW;
       const ways = (n: number) => `${n} way${n === 1 ? '' : 's'}`;
-      const mix = `${nS} shaded and ${area.length - nS} white tiles${ends ? ` and ${ends === 1 ? 'an end' : 'both ends'} of the path` : ''}, with ${ways(sDrawn + sOpen.length)} in or out through shaded tiles and ${ways(wDrawn + wOpen.length)} through white`;
+      const mix = `${nS} dark and ${area.length - nS} light tiles${ends ? ` and ${ends === 1 ? 'an end' : 'both ends'} of the path` : ''}, with ${ways(sDrawn + sOpen.length)} in or out through dark tiles and ${ways(wDrawn + wOpen.length)} through light`;
       return {
         cell: Math.min(...area),
         cells: [...area],
@@ -1616,17 +1616,17 @@ function areaRules(
     const doing: string[] = [];
     if (sOpen.length && sMin === sDrawn + sOpen.length) {
       lines.push(...sOpen);
-      doing.push('use every open border into its shaded tiles');
+      doing.push('use every open border into its dark tiles');
     } else if (sOpen.length && sMax === sDrawn) {
       xs.push(...sOpen);
-      doing.push('never cross into its shaded tiles');
+      doing.push('never cross into its dark tiles');
     }
     if (wOpen.length && wMin === wDrawn + wOpen.length) {
       lines.push(...wOpen);
-      doing.push('use every open border into its white tiles');
+      doing.push('use every open border into its light tiles');
     } else if (wOpen.length && wMax === wDrawn) {
       xs.push(...wOpen);
-      doing.push('never cross into its white tiles');
+      doing.push('never cross into its light tiles');
     }
     if (!doing.length) return null;
     const ends = endS + endW ? ' (a path end inside it counts as a way in)' : '';
@@ -1639,7 +1639,7 @@ function areaRules(
       exitTiles: exitTiles.size,
       segments: lines,
       xs,
-      why: `On the checkerboard, the highlighted area has as many shaded tiles as white ones. The path alternates colours${ends}, so it must cross into the area on shaded tiles exactly as often as on white tiles.${entry} So it must ${doing.join(' and ')}.`,
+      why: `On the checkerboard, the highlighted area has as many dark tiles as light ones. The path alternates colours${ends}, so it must cross into the area on dark tiles exactly as often as on light tiles.${entry} So it must ${doing.join(' and ')}.`,
     });
     return null;
   };

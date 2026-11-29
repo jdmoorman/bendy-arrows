@@ -547,7 +547,7 @@ describe('board colours', async () => {
     const p = createPuzzle(3, 3);
     p.endpoints = [portEnd(portId(p, 'left', 0)), portEnd(portId(p, 'top', 1))];
     const c = boardParity(p)!;
-    expect(c.reason).toContain('4 shaded and 5 white');
+    expect(c.reason).toContain('4 dark and 5 light');
     expect(c.cells).toEqual([1]); // the end on the rarer colour
     // Blacking out the centre (the commoner colour, not an end) evens them, so the ends can differ.
     expect(c.fixCells).toContain(4);

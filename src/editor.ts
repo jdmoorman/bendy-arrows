@@ -1572,9 +1572,9 @@ export class EditorView {
  */
 /** What each source of areas is called in the rules sheet, and what it means. */
 const AREA_SOURCE_TEXT: Record<AreaSource, [string, string]> = {
-  mincut: ['One way out on one colour', 'For each border, the smallest area beside it with as many shaded tiles as white whose tiles of one colour leave it only through that border (found with a min cut).'],
-  mincut2: ['Two ways out on one colour', 'For each pair of borders, the smallest area beside them with as many shaded tiles as white whose tiles of one colour leave it only through those two borders (found with a min cut).'],
-  mincut3: ['Three ways out on one colour', 'For each three borders, the smallest area beside them with as many shaded tiles as white whose tiles of one colour leave it only through those three borders (found with a min cut). Only tried for areas under a quarter of the size of a one-way-out area that gives a move, or half of a two-way-out one.'],
+  mincut: ['One way out on one colour', 'For each border, the smallest area beside it with as many dark tiles as light whose tiles of one colour leave it only through that border (found with a min cut).'],
+  mincut2: ['Two ways out on one colour', 'For each pair of borders, the smallest area beside them with as many dark tiles as light whose tiles of one colour leave it only through those two borders (found with a min cut).'],
+  mincut3: ['Three ways out on one colour', 'For each three borders, the smallest area beside them with as many dark tiles as light whose tiles of one colour leave it only through those three borders (found with a min cut). Only tried for areas under a quarter of the size of a one-way-out area that gives a move, or half of a two-way-out one.'],
 };
 
 /** The logic options saved with the rule choice. */
