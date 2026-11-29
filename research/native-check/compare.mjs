@@ -1,8 +1,10 @@
-// Compares research/out/native-check/ts.jsonl with native.jsonl, line by line, field by field.
+// Compares research/out/native-check/ts.jsonl with native.jsonl (or a named set's), line by line, field by field.
 import { readFileSync } from 'node:fs';
 const read = (f) => readFileSync(`research/out/native-check/${f}`, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-const ts = read('ts.jsonl');
-const native = new Map(read('native.jsonl').map((r) => [r.code, r]));
+// An argument names a set (ts-<set>.jsonl and native-<set>.jsonl).
+const set = process.argv[2] ? `-${process.argv[2]}` : '';
+const ts = read(`ts${set}.jsonl`);
+const native = new Map(read(`native${set}.jsonl`).map((r) => [r.code, r]));
 let bad = 0;
 for (const t of ts) {
   const n = native.get(t.code);

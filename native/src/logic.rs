@@ -533,8 +533,9 @@ struct Matcher<'a> {
     nbr: Vec<usize>,
     via: Vec<usize>,
     deg: Vec<u8>,
-    /// The last area `grow` made.
+    /// The last area `grow` made, and how many of its nodes it looked out from.
     area: Vec<usize>,
+    stop: usize,
     shaded: Vec<u8>,
     partner: Vec<isize>,
     undo: Vec<(usize, isize)>,
@@ -638,8 +639,30 @@ impl<'a> Matcher<'a> {
             }
             i += 1;
         }
+        self.stop = (i + 1).min(area.len());
         self.area = area;
         ok
+    }
+}
+
+/// The area `one_exit_areas` grows with one border fewer taken away (see its shortcut).
+#[derive(Default)]
+struct Same {
+    made: bool,
+    ok: bool,
+    tried: bool,
+    area: Vec<usize>,
+    looked: Vec<u32>,
+    stamp: u32,
+}
+
+impl Same {
+    fn reset(&mut self, total: usize) {
+        self.made = false;
+        self.tried = false;
+        if self.looked.len() < total {
+            self.looked = vec![0; total];
+        }
     }
 }
 
@@ -709,6 +732,7 @@ fn one_exit_areas(
         via,
         deg,
         area: Vec::with_capacity(total),
+        stop: 0,
         shaded: shade,
         partner: vec![-1; total],
         undo: Vec::new(),
@@ -805,11 +829,51 @@ fn one_exit_areas(
                     m.augment(x, within);
                 }
             };
+            // A shortcut that changes nothing: when taking a border away leaves the matching as it
+            // is (it wasn't a matched pair, and x stays matched), and the area grown without taking
+            // it away never looked out from its tile, growing again gives the very same area. So
+            // that area (`same`) is grown once and tried once.
+            let mut same = Same::default();
+            let skip_same = |m: &mut Matcher, same: &mut Same, u: usize, z: usize, s2: isize| -> Option<bool> {
+                if m.partner[u] == z as isize || m.partner[x] < 0 {
+                    return None;
+                }
+                if !same.made {
+                    same.made = true;
+                    same.ok = m.grow(x, y as isize, e as isize, s2, -1, limit, false);
+                    same.stamp += 1;
+                    for &t in &m.area[..m.stop] {
+                        same.looked[t] = same.stamp;
+                    }
+                    same.area.clear();
+                    same.area.extend_from_slice(&m.area);
+                }
+                if same.looked[u] == same.stamp {
+                    return None;
+                }
+                let first = same.ok && !same.tried;
+                same.tried = true;
+                Some(first)
+            };
+            if ways == 2 {
+                same.reset(total);
+            }
             for i in 0..more.len() {
                 let base = m.undo.len();
+                let mut bad = None;
+                if ways == 2 {
+                    if let Some(first) = skip_same(&mut m, &mut same, more[i].0, more[i].1, -1) {
+                        if first {
+                            bad = try_area(&same.area, visit);
+                        }
+                        if bad.is_some() {
+                            return bad;
+                        }
+                        continue;
+                    }
+                }
                 m.skip2 = more[i].2 as isize;
                 mend(&mut m, more[i].0, more[i].1);
-                let mut bad = None;
                 if ways == 2 {
                     if m.partner[x] >= 0 {
                         let s2 = m.skip2;
@@ -818,9 +882,17 @@ fn one_exit_areas(
                         }
                     }
                 } else {
+                    same.reset(total);
                     for k in i + 1..more.len() {
                         if bad.is_some() {
                             break;
+                        }
+                        let s2 = m.skip2;
+                        if let Some(first) = skip_same(&mut m, &mut same, more[k].0, more[k].1, s2) {
+                            if first {
+                                bad = try_area(&same.area, visit);
+                            }
+                            continue;
                         }
                         let base3 = m.undo.len();
                         m.skip3 = more[k].2 as isize;

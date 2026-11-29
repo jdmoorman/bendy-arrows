@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'vitest';
 import { decodePuzzle } from '../../src/codec';
 import { difficultyOf, difficultyPoints } from '../../src/difficulty';
@@ -11,9 +11,11 @@ import { SAMPLES } from '../../tests/samples';
 /**
  * The TS side of the native cross-check: for every sample and pack level, the line `ba rate`
  * prints for it. Compare with `node research/native-check/compare.mjs`.
+ * SET=name: rate the codes in research/out/native-check/codes-<name>.txt instead, into
+ * ts-<name>.jsonl (compare with `compare.mjs <name>`).
  */
 const OUT = 'research/out/native-check';
-const num = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(6).replace(/0+$/, ''));
+const num = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(6).replace(/\.?0+$/, ''));
 
 export function codes(): string[] {
   return [...new Set([...SAMPLES.map((s) => s.code), ...ALL_PACKS.flatMap((p) => p.levels)])];
@@ -21,10 +23,12 @@ export function codes(): string[] {
 
 test('native-check dump', () => {
   mkdirSync(OUT, { recursive: true });
-  writeFileSync(`${OUT}/codes.txt`, codes().join('\n') + '\n');
-  const file = `${OUT}/ts.jsonl`;
+  const set = process.env.SET;
+  const list = set ? readFileSync(`${OUT}/codes-${set}.txt`, 'utf8').split('\n').filter(Boolean) : codes();
+  if (!set) writeFileSync(`${OUT}/codes.txt`, list.join('\n') + '\n');
+  const file = `${OUT}/ts${set ? `-${set}` : ''}.jsonl`;
   writeFileSync(file, '');
-  for (const code of codes()) {
+  for (const code of list) {
     const p = decodePuzzle(code);
     const r = solve(p);
     const dp = difficultyPoints(p);

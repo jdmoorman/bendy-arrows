@@ -189,7 +189,7 @@ pub fn num(x: f64) -> String {
         format!("{}", x as i64)
     } else {
         let s = format!("{:.6}", x);
-        s.trim_end_matches('0').to_string()
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
     }
 }
 
