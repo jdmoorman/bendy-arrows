@@ -989,7 +989,7 @@ export class EditorView {
       group('balance', balance.label, `${balance.hint} Areas: ${AREA_SOURCES.map((x) => AREA_SOURCE_TEXT[x][0].toLowerCase()).join(', ')}.`, areas, 'balance', ruleChoice(balance));
       switchRow(
         'Checkerboard rules draw lines only',
-        'Checkerboard balance never puts down X marks (as when looking for one-shots whose hints never hand the player a checkerboard X).',
+        'On classic boards, Checkerboard balance never puts down X marks. On one-shots it never does anyway.',
         !!this.logicOpts.checkerboardLinesOnly,
         (on) => {
           this.logicOpts = { ...this.logicOpts, checkerboardLinesOnly: on || undefined };

@@ -435,14 +435,22 @@ describe('one-step trial', async () => {
     expect(ALL_RULES).not.toContain(TRIAL_RULE.id);
     expect(HINT_ORDER).not.toContain(TRIAL_RULE.id);
   });
-  test('when chosen, its deduction agrees with the solution', () => {
+  test('when chosen, its deduction at a one-shot\'s head agrees with the solution', async () => {
+    const { portCell } = await import('../src/model');
     for (const code of ['Bil7VRR8ig', 'BiouuR74XSs']) {
-      const p = decodePuzzle(code);
+      const p = { ...decodePuzzle(code), oneShot: true };
       const sol = new Set(solve(p, { maxSolutions: 1 }).solutions[0]);
-      const d = ds(p, { segments: new Set(), xs: new Set() }, [TRIAL_RULE.id]);
+      const d = ds(p, { segments: new Set(), xs: new Set() }, [TRIAL_RULE.id], { focus: portCell(p, p.endpoints[0].port) });
       expect(d.length, code).toBe(1);
       expect(d[0].segments.every((e) => sol.has(e)) && d[0].xs.every((e) => !sol.has(e)), code).toBe(true);
     }
+  });
+  test('classic boards never use it, even when chosen', () => {
+    // The one-shot above, played as a classic board: the trial finds nothing, with a focus or without.
+    const p = { ...decodePuzzle('Bil7VRR8ig'), oneShot: false };
+    const empty = { segments: new Set<number>(), xs: new Set<number>() };
+    expect(ds(p, empty, [TRIAL_RULE.id])).toEqual([]);
+    expect(ds(p, empty, [TRIAL_RULE.id], { focus: endpointCells(p)[0] })).toEqual([]);
   });
   test('a one-shot trial uses Bottlenecks and No sealed areas: Harder One-Shots 2 finishes with checkerboard rules drawing lines only', async () => {
     const { runStroke } = await import('../src/logic');

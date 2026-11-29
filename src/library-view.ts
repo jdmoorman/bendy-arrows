@@ -1,5 +1,4 @@
 import { decodePuzzle } from './codec';
-import { difficultyLevel } from './difficulty';
 import { ICONS } from './icons';
 import { COLLECTIONS, libraryRows, needsRating, type LibRow, type Rating } from './library-table';
 import type { Puzzle } from './model';
@@ -9,7 +8,7 @@ import { padFor, renderBoard } from './render';
 import { newId, type LibraryEntry, type Storage } from './storage';
 import { exportText, parseImport } from './library-io';
 import { defaultName } from './save-ui';
-import { difficultyBadge, el, openSheet, toast } from './ui';
+import { el, openSheet, ratingBadge, toast } from './ui';
 
 export interface OpenRequest {
   puzzle: Puzzle;
@@ -268,7 +267,7 @@ export class LibraryView {
     if (r.unique === false) {
       // That it isn't unique (the board shows how far the hints get).
       t.append(el('span', 'pack-tile-label lib-nonunique', 'nonunique'));
-    } else if (typeof r.points === 'number') t.append(difficultyBadge(difficultyLevel({ points: r.points, stuck: !!r.stuck })));
+    } else if (typeof r.points === 'number') t.append(ratingBadge({ points: r.points, stuck: !!r.stuck }));
     if (r.pack) {
       const pack = el('span', 'lib-card-pack');
       pack.textContent = r.pack;

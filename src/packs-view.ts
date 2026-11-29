@@ -8,7 +8,7 @@ import type { PackCacheEntry, Storage } from './storage';
 import { RATING_VERSION } from './library-table';
 import { difficultyLevel } from './difficulty';
 import { ICONS } from './icons';
-import { difficultyBadge, el, openSheet, toast } from './ui';
+import { el, openSheet, ratingBadge, toast } from './ui';
 
 /**
  * Why a level's shape can't be a level, or '' if it's fine: only too long and thin. Which way up
@@ -451,7 +451,7 @@ export class PacksView {
         t.classList.toggle('bad', !!bad);
         const r = this.ratings.get(code);
         const rating = t.querySelector('.pack-tile-rating')!;
-        if (r) rating.replaceChildren(difficultyBadge(difficultyLevel(r)));
+        if (r) rating.replaceChildren(ratingBadge(r));
         else rating.textContent = r === null ? '' : 'rating…';
         t.setAttribute('aria-label', `${this.packs[pi].name} ${i + 1}, ${p.w} by ${p.h}`);
         const from = this.packs[pi].from;

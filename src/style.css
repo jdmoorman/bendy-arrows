@@ -1718,6 +1718,12 @@ img.icon {
 .difficulty.d4 {
   --level: var(--difficulty-4);
 }
+/* Instead of the dots, in the editor's library and packs: the hints get stuck. */
+.rating-stuck {
+  color: var(--error);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
 /* The dots not coloured in: the pale border grey, well apart from the colours. */
 .difficulty i {
   width: 7px;

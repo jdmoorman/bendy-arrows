@@ -64,13 +64,13 @@ export const RULES: RuleInfo[] = [
 /**
  * One-step trial: suppose a line (or an X) on a border and let the quick rules run; if that
  * breaks the puzzle, the border gets the opposite. It's trial and error, so it is left out
- * of RULES (and so of ALL_RULES and classic hints, ratings and logic runs); one-shot hints use it at the head before the checkerboard rules (STROKE_HINT_ORDER),
- * and elsewhere it must be passed explicitly.
+ * of RULES (and so of ALL_RULES and ratings and logic runs); one-shot hints use it at the head before the checkerboard rules (STROKE_HINT_ORDER),
+ * and elsewhere it must be passed explicitly. Classic boards never use it, even when it's passed.
  */
 export const TRIAL_RULE: RuleInfo = {
   id: 'trial',
   label: 'One-step trial',
-  hint: 'Try a line (or an X) on a border and apply the quick rules: if that breaks the puzzle, the border gets the opposite. Used only when nothing else applies.',
+  hint: 'Try a line (or an X) on a border and apply the quick rules: if that breaks the puzzle, the border gets the opposite. One-shots only, when nothing else applies.',
 };
 
 /** The rules from before the advanced ones were added (for migrating saved choices). */
@@ -228,7 +228,7 @@ export interface LogicOptions {
   areaSources?: AreaSource[];
   /** A tile to look near first: the one-step trial tries the borders closest to it first (a one-shot's head). */
   focus?: number;
-  /** Checkerboard balance only draws lines: no X marks from it. */
+  /** Checkerboard balance only draws lines: no X marks from it (always so for a one-shot). */
   checkerboardLinesOnly?: boolean;
 }
 
@@ -283,13 +283,13 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
     if ('reason' in found) return { kind: 'contradiction', ...found };
     deductions.push(...found);
   }
-  // Checkerboard rules that may only draw lines: their X marks are dropped (and a deduction with
-  // nothing else goes).
-  if (opts.checkerboardLinesOnly) {
+  // Checkerboard rules that may only draw lines (always, for a one-shot): their X marks are
+  // dropped (and a deduction with nothing else goes).
+  if (opts.checkerboardLinesOnly || isOneShot(p)) {
     for (let i = deductions.length - 1; i >= 0; i--) {
       const d = deductions[i];
       if (d.rule !== 'balance') continue;
-      if (d.segments.length) deductions[i] = { ...d, xs: [] };
+      if (d.segments.some((e) => !state.segments.has(e))) deductions[i] = { ...d, xs: [] };
       else deductions.splice(i, 1);
     }
   }
@@ -299,10 +299,10 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
     const parity = boardParity(p);
     if (parity) return { kind: 'contradiction', ...parity };
   }
-  // The trial is a last resort: only when nothing simpler applies (with a focus, a one-shot's
-  // head, nothing simpler draws a line there).
-  const atFocus = (d: Deduction) => opts.focus !== undefined && d.segments.some((e) => edgeCells(p, e).includes(opts.focus!));
-  if (enabled.has('trial') && !deductions.some((d) => opts.focus === undefined || atFocus(d)) && open.length <= TRIAL_MAX_TILES) {
+  // The trial is a last resort, and for one-shots only: only when nothing simpler draws a line at
+  // the stroke's head (the focus).
+  const atFocus = (d: Deduction) => opts.focus !== undefined && d.segments.some((e) => !state.segments.has(e) && edgeCells(p, e).includes(opts.focus!));
+  if (enabled.has('trial') && isOneShot(p) && opts.focus !== undefined && !deductions.some(atFocus) && open.length <= TRIAL_MAX_TILES) {
     // If the board breaks with no supposition at all, every trial would "break" too and prove
     // anything: no trial then (the other rules get as far as they can and find what's wrong).
     const d = breaks(p, state) ? null : trialDeduction(p, state, closed, opts.focus);
