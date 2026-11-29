@@ -148,6 +148,8 @@ export class EditorView {
   private logicBad: number[] = [];
   /** The area the latest step is about. */
   private logicFocus = new Set<number>();
+  /** The focus is a Checkerboard balance area: it keeps the checkerboard. */
+  private logicFocusChecker = false;
   /** The logic state before each step (or fast forward), for stepping back. */
   private logicHistory: { logic: LogicState; steps: number }[] = [];
   private logicBackBtn!: HTMLButtonElement;
@@ -452,6 +454,7 @@ export class EditorView {
     this.logicSteps = 0;
     this.logicBad = [];
     this.logicFocus = new Set();
+    this.logicFocusChecker = false;
     this.logicHistory = [];
     this.logicNote = '';
   }
@@ -469,6 +472,7 @@ export class EditorView {
       : findHint(p, this.logic, this.logicRules, this.logicOpts);
     this.logicFresh = new Set();
     this.logicFocus = new Set();
+    this.logicFocusChecker = false;
     this.logicBad = hint.kind === 'mistake' ? (hint.cells ?? [hint.cell]) : [];
     if (hint.kind === 'mistake') {
       this.showContradiction(hint.reason ?? hint.text, hint.fixCells);
@@ -491,6 +495,7 @@ export class EditorView {
     this.logic = applyStep(stroke ? { segments: stroke.lines, xs: this.logic.xs } : this.logic, { segments: d.segments, xs: d.xs, byRule: {}, solved: false });
     this.logicFresh = new Set([...d.segments, ...d.xs]);
     this.logicFocus = new Set(d.cells ?? [d.cell]);
+    this.logicFocusChecker = d.rule === 'balance';
     this.logicSteps++;
     const label = [...RULES, TRIAL_RULE].find((r) => r.id === d.rule)?.label ?? d.rule;
     this.logicNote = `Step ${this.logicSteps} · ${label}`;
@@ -518,6 +523,7 @@ export class EditorView {
     this.clearMessage();
     this.logicFresh = fresh;
     this.logicFocus = new Set();
+    this.logicFocusChecker = false;
     const c = run.contradiction;
     this.logicBad = c ? (c.cells ?? [c.cell]) : [];
     const added = [lines ? `+${lines} line${lines === 1 ? '' : 's'}` : '', xs ? `+${xs} X` : ''].filter(Boolean).join(', ');
@@ -586,6 +592,7 @@ export class EditorView {
     this.logicSteps = prev.steps;
     this.logicFresh = new Set();
     this.logicFocus = new Set();
+    this.logicFocusChecker = false;
     this.logicBad = [];
     this.clearFixes();
     this.logicNote = this.logicSteps ? `Back to step ${this.logicSteps}.` : 'Back to the start.';
@@ -1504,6 +1511,7 @@ export class EditorView {
       xMarks: logic ? this.logic.xs : undefined,
       highlight: logic ? this.logicFresh : undefined,
       focusCells: logic && this.logicFocus.size ? this.logicFocus : undefined,
+      focusCheckerboard: this.logicFocusChecker,
       errorCells: logic && this.logicBad.length ? new Set(this.logicBad) : undefined,
       tileFixes: this.fixes.size && this.logicBad.length ? this.fixes : undefined,
       loneHead: this.loneHead || undefined,
