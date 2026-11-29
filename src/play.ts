@@ -70,6 +70,8 @@ export class PlayView {
   private hintsUsed = 0;
   /** Auto-check has shown a mistake on this board: like a hint, it costs the gold star. */
   private caught = false;
+  /** The Hints show the move setting. */
+  private hintMoves = false;
   /** The Win animation setting: on solving, the arrow pulls in and spins into a check mark. */
   private winAnimation = true;
   /** The last input was a key (not a touch or click): a board focused now shows its cursor. */
@@ -393,6 +395,11 @@ export class PlayView {
       this.stopRetract();
       this.render();
     }
+  }
+
+  setHintMoves(on: boolean): void {
+    this.hintMoves = on;
+    this.render();
   }
 
   /** Where the keyboard cursor is: on a one-shot, the stroke's head (none without ends). */
@@ -823,9 +830,10 @@ export class PlayView {
     if (errorEdges.size && !this.solved) this.caught = true;
     if (this.shownHint?.kind === 'wrong') for (const e of this.shownHint.edges) errorEdges.add(e);
     // A shown hint highlights where to look and says what reasoning applies there; it doesn't
-    // draw the move (that's the player's to find).
+    // draw the move (that's the player's to find), unless Hints show the move is on.
     const hint = this.shownHint;
     const d = hint?.kind === 'deduction' ? hint.deduction : null;
+    // (With Hints show the move, the move is drawn too; the text is the same.)
     const prompt = d ? hintPrompt(this.puzzle, { segments: this.segments, xs: this.xMarks }, d) : null;
     const focus = prompt ? prompt.cells : d ? (d.cells ?? [d.cell]) : hint?.kind === 'mistake' ? (hint.cells ?? [hint.cell]) : [];
     // A One-step trial hint: the lines its supposition leads to, in pale red (a path that can't be), and where that breaks.
@@ -837,8 +845,9 @@ export class PlayView {
     renderBoard(this.svg, this.puzzle, {
       pad: padFor(this.puzzle),
       tightCoordinates: true,
-      segments: this.segments,
-      xMarks: this.xMarks,
+      segments: d && this.hintMoves ? new Set([...this.segments, ...d.segments]) : this.segments,
+      xMarks: d && this.hintMoves ? new Set([...this.xMarks, ...d.xs]) : this.xMarks,
+      highlight: d && this.hintMoves ? new Set([...d.segments, ...d.xs]) : undefined,
       trial: phantom.size ? phantom : undefined,
       focusCells: focus.length ? new Set(focus) : undefined,
       errorCells,
