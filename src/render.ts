@@ -56,6 +56,8 @@ export interface RenderOptions {
   pad?: number;
   /** Tiles to shade in the highlight colour (e.g. the tile a hint is about). */
   focusCells?: Set<number>;
+  /** Show the checkerboard within the focus tiles (a Checkerboard balance hint), even with shading off. */
+  focusCheckerboard?: boolean;
   /** The keyboard cursor's tile, outlined on top. */
   cursor?: number;
   /** Segments and X marks to draw in the highlight colour (e.g. the latest logic step). */
@@ -169,7 +171,9 @@ export function renderBoard(svg: SVGSVGElement, p: Puzzle, o: RenderOptions = {}
       : o.errorCells?.has(i)
         ? 'tile error'
         : o.focusCells?.has(i)
-          ? 'tile focus'
+          ? o.focusCheckerboard && (r + c) % 2
+            ? 'tile focus alt'
+            : 'tile focus'
           : (r + c) % 2
             ? 'tile alt'
             : 'tile';

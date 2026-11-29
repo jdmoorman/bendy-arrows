@@ -264,6 +264,11 @@ a.btn {
 .no-checkerboard .tile.focus {
   fill: var(--hint-fill);
 }
+/* A Checkerboard balance hint's area keeps its checkerboard (even with shading off). */
+.tile.focus.alt,
+.no-checkerboard .tile.focus.alt {
+  fill: var(--hint-fill-alt);
+}
 .tile.error {
   fill: var(--error-fill);
 }

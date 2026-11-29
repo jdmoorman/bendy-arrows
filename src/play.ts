@@ -850,6 +850,7 @@ export class PlayView {
       highlight: d && this.hintMoves ? new Set([...d.segments, ...d.xs]) : undefined,
       trial: phantom.size ? phantom : undefined,
       focusCells: focus.length ? new Set(focus) : undefined,
+      focusCheckerboard: d?.rule === 'balance',
       errorCells,
       errorEdges,
       solved: this.solved,
