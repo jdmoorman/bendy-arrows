@@ -28,7 +28,7 @@ import {
 } from './model';
 import { CELL, padFor, renderBoard } from './render';
 import { missingEnds } from './rules';
-import { ADVANCED_RULES, ALL_RULES, applyStep, logicContradiction, AREA_SOURCES, BASIC_RULES, findHint, findStrokeHint, RULES, runLogic, TRIAL_RULE, runStroke, strokeFrom, type AreaSource, type LogicCheck, type LogicOptions, type LogicState, type RuleId, type RuleInfo } from './logic';
+import { ADVANCED_RULES, ALL_RULES, applyStep, logicContradiction, AREA_SOURCES, trialPreview, BASIC_RULES, findHint, findStrokeHint, RULES, runLogic, TRIAL_RULE, runStroke, strokeFrom, type AreaSource, type LogicCheck, type LogicOptions, type LogicState, type RuleId, type RuleInfo } from './logic';
 import type { LogicReply, LogicRequest } from './logic.worker';
 import { Storage } from './storage';
 import { openSheet } from './ui';
@@ -150,6 +150,8 @@ export class EditorView {
   private logicFocus = new Set<number>();
   /** The focus is a Checkerboard balance area: it keeps the checkerboard. */
   private logicFocusChecker = false;
+  /** A One-step trial step: the lines its supposition leads to (pale red) and the tiles where that breaks. */
+  private logicTrial: { phantom: Set<number>; broken: Set<number> } | null = null;
   /** The logic state before each step (or fast forward), for stepping back. */
   private logicHistory: { logic: LogicState; steps: number }[] = [];
   private logicBackBtn!: HTMLButtonElement;
@@ -455,6 +457,7 @@ export class EditorView {
     this.logicBad = [];
     this.logicFocus = new Set();
     this.logicFocusChecker = false;
+    this.logicTrial = null;
     this.logicHistory = [];
     this.logicNote = '';
   }
@@ -473,6 +476,7 @@ export class EditorView {
     this.logicFresh = new Set();
     this.logicFocus = new Set();
     this.logicFocusChecker = false;
+    this.logicTrial = null;
     this.logicBad = hint.kind === 'mistake' ? (hint.cells ?? [hint.cell]) : [];
     if (hint.kind === 'mistake') {
       this.showContradiction(hint.reason ?? hint.text, hint.fixCells);
@@ -491,11 +495,15 @@ export class EditorView {
       return;
     }
     const d = hint.deduction;
+    const drawn = stroke ? stroke.lines : this.logic.segments;
+    const t = d.rule === 'trial' ? trialPreview(p, drawn, d) : null;
     this.logicHistory.push({ logic: this.logic, steps: this.logicSteps });
     this.logic = applyStep(stroke ? { segments: stroke.lines, xs: this.logic.xs } : this.logic, { segments: d.segments, xs: d.xs, byRule: {}, solved: false });
     this.logicFresh = new Set([...d.segments, ...d.xs]);
-    this.logicFocus = new Set(d.cells ?? [d.cell]);
+    // A trial is about its border's two tiles (as in Play); its cells are where it breaks, shown in red.
+    this.logicFocus = new Set(t ? edgeCells(p, d.xs[0] ?? d.segments[0]) : (d.cells ?? [d.cell]));
     this.logicFocusChecker = d.rule === 'balance';
+    this.logicTrial = t ? { phantom: new Set(t.phantom), broken: new Set(t.broken.filter((c) => !this.logicFocus.has(c))) } : null;
     this.logicSteps++;
     const label = [...RULES, TRIAL_RULE].find((r) => r.id === d.rule)?.label ?? d.rule;
     this.logicNote = `Step ${this.logicSteps} · ${label}`;
@@ -524,6 +532,7 @@ export class EditorView {
     this.logicFresh = fresh;
     this.logicFocus = new Set();
     this.logicFocusChecker = false;
+    this.logicTrial = null;
     const c = run.contradiction;
     this.logicBad = c ? (c.cells ?? [c.cell]) : [];
     const added = [lines ? `+${lines} line${lines === 1 ? '' : 's'}` : '', xs ? `+${xs} X` : ''].filter(Boolean).join(', ');
@@ -593,6 +602,7 @@ export class EditorView {
     this.logicFresh = new Set();
     this.logicFocus = new Set();
     this.logicFocusChecker = false;
+    this.logicTrial = null;
     this.logicBad = [];
     this.clearFixes();
     this.logicNote = this.logicSteps ? `Back to step ${this.logicSteps}.` : 'Back to the start.';
@@ -1512,7 +1522,8 @@ export class EditorView {
       highlight: logic ? this.logicFresh : undefined,
       focusCells: logic && this.logicFocus.size ? this.logicFocus : undefined,
       focusCheckerboard: this.logicFocusChecker,
-      errorCells: logic && this.logicBad.length ? new Set(this.logicBad) : undefined,
+      errorCells: logic && this.logicBad.length ? new Set(this.logicBad) : logic && this.logicTrial?.broken.size ? this.logicTrial.broken : undefined,
+      trial: logic && this.logicTrial?.phantom.size ? this.logicTrial.phantom : undefined,
       tileFixes: this.fixes.size && this.logicBad.length ? this.fixes : undefined,
       loneHead: this.loneHead || undefined,
       suggestMoveEnds: this.logicBad.length ? new Map(this.fixMoveEnds.flatMap(({ end, status }) => (p.endpoints[end]?.kind === 'port' ? [[p.endpoints[end].port, status] as const] : []))) : undefined,
