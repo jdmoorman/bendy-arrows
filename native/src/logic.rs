@@ -525,9 +525,16 @@ impl Bridges {
 }
 
 /// The matching search of logic.ts `oneExitAreas`.
+/// Most neighbours a node of the matching graph has: 4 tiles and a link to an end node.
+const STRIDE: usize = 6;
+
 struct Matcher<'a> {
-    nbr: Vec<Vec<usize>>,
-    via: Vec<Vec<usize>>,
+    /// Neighbours of node t at t * STRIDE .. t * STRIDE + deg[t], with the border each goes through.
+    nbr: Vec<usize>,
+    via: Vec<usize>,
+    deg: Vec<u8>,
+    /// The last area `grow` made.
+    area: Vec<usize>,
     shaded: Vec<u8>,
     partner: Vec<isize>,
     undo: Vec<(usize, isize)>,
@@ -548,12 +555,12 @@ impl<'a> Matcher<'a> {
         self.partner[a] = b;
     }
     fn augment(&mut self, t: usize, within: Option<(&[u32], u32)>) -> bool {
-        for i in 0..self.nbr[t].len() {
-            let v = self.via[t][i] as isize;
+        for i in t * STRIDE..t * STRIDE + self.deg[t] as usize {
+            let v = self.via[i] as isize;
             if v == self.skip || v == self.skip2 || v == self.skip3 {
                 continue;
             }
-            let m = self.nbr[t][i];
+            let m = self.nbr[i];
             if let Some((w, mk)) = within {
                 if w[m] != mk {
                     continue;
@@ -578,25 +585,31 @@ impl<'a> Matcher<'a> {
             self.partner[t] = old;
         }
     }
-    fn grow(&mut self, x: usize, y: isize, e: isize, e2: isize, e3: isize, max: usize, partial: bool) -> Option<Vec<usize>> {
+    /// The area grown from x (into `self.area`), or false if there is none.
+    #[allow(clippy::too_many_arguments)]
+    fn grow(&mut self, x: usize, y: isize, e: isize, e2: isize, e3: isize, max: usize, partial: bool) -> bool {
         self.mark += 1;
         let mark = self.mark;
         self.in_area[x] = mark;
-        let mut area = vec![x];
+        let mut area = std::mem::take(&mut self.area);
+        area.clear();
+        area.push(x);
         let n = self.n;
         let mut real = if x < n { 1 } else { 0 };
         let mut i = 0;
-        while i < area.len() {
+        let mut ok = true;
+        'grow: while i < area.len() {
             let t = area[i];
             if self.shaded[t] == self.shaded[x] {
-                for j in 0..self.nbr[t].len() {
-                    let v = self.via[t][j] as isize;
+                for j in t * STRIDE..t * STRIDE + self.deg[t] as usize {
+                    let v = self.via[j] as isize;
                     if v == e || v == e2 || v == e3 {
                         continue;
                     }
-                    let m = self.nbr[t][j];
+                    let m = self.nbr[j];
                     if m as isize == y {
-                        return None;
+                        ok = false;
+                        break 'grow;
                     }
                     if self.in_area[m] != mark {
                         self.in_area[m] = mark;
@@ -616,14 +629,17 @@ impl<'a> Matcher<'a> {
                     }
                 }
             } else if !partial {
-                return None;
+                ok = false;
+                break;
             }
             if real > max {
-                return if partial { Some(area) } else { None };
+                ok = partial;
+                break;
             }
             i += 1;
         }
-        Some(area)
+        self.area = area;
+        ok
     }
 }
 
@@ -643,12 +659,18 @@ fn one_exit_areas(
     for c in 0..n {
         shade[c] = ((c / p.w + c % p.w) % 2) as u8;
     }
-    let mut nbr: Vec<Vec<usize>> = vec![Vec::new(); total];
-    let mut via: Vec<Vec<usize>> = vec![Vec::new(); total];
+    let mut nbr = vec![0usize; total * STRIDE];
+    let mut via = vec![0usize; total * STRIDE];
+    let mut deg = vec![0u8; total];
+    let mut add = |a: usize, b: usize, e: usize, nbr: &mut Vec<usize>, via: &mut Vec<usize>| {
+        let k = a * STRIDE + deg[a] as usize;
+        nbr[k] = b;
+        via[k] = e;
+        deg[a] += 1;
+    };
     for &c in cells {
         for &e in &adj[c] {
-            nbr[c].push(other(p, e, c));
-            via[c].push(e);
+            add(c, other(p, e, c), e, &mut nbr, &mut via);
         }
     }
     let mut borders: Vec<(usize, usize, usize)> = edges
@@ -659,11 +681,9 @@ fn one_exit_areas(
         })
         .collect();
     let mut made = p.edge_count();
-    let mut link = |a: usize, b: usize, nbr: &mut Vec<Vec<usize>>, via: &mut Vec<Vec<usize>>, borders: &mut Vec<(usize, usize, usize)>| {
-        nbr[a].push(b);
-        via[a].push(made);
-        nbr[b].push(a);
-        via[b].push(made);
+    let mut link = |a: usize, b: usize, nbr: &mut Vec<usize>, via: &mut Vec<usize>, borders: &mut Vec<(usize, usize, usize)>| {
+        add(a, b, made, nbr, via);
+        add(b, a, made, nbr, via);
         borders.push((made, a, b));
         made += 1;
     };
@@ -687,6 +707,8 @@ fn one_exit_areas(
     let mut m = Matcher {
         nbr,
         via,
+        deg,
+        area: Vec::with_capacity(total),
         shaded: shade,
         partner: vec![-1; total],
         undo: Vec::new(),
@@ -702,7 +724,7 @@ fn one_exit_areas(
     };
     let _ = m.within;
     for c in 0..total {
-        if m.shaded[c] == 0 || m.partner[c] >= 0 || m.nbr[c].is_empty() {
+        if m.shaded[c] == 0 || m.partner[c] >= 0 || m.deg[c] == 0 {
             continue;
         }
         m.stamp += 1;
@@ -712,9 +734,8 @@ fn one_exit_areas(
     let mut in_reach = vec![0u32; total];
     let mut reach_mark = 0u32;
     let mut checked: FxSet<Vec<usize>> = FxSet::default();
-    let mut try_area = |area: Option<Vec<usize>>, visit: &mut dyn FnMut(Vec<usize>) -> Option<Contra>| -> Option<Contra> {
-        let area = area?;
-        let mut tiles: Vec<usize> = area.into_iter().filter(|&t| t < n).collect();
+    let mut try_area = |area: &[usize], visit: &mut dyn FnMut(Vec<usize>) -> Option<Contra>| -> Option<Contra> {
+        let mut tiles: Vec<usize> = area.iter().copied().filter(|&t| t < n).collect();
         if tiles.len() < 2 {
             return None;
         }
@@ -724,6 +745,7 @@ fn one_exit_areas(
         }
         visit(tiles)
     };
+    let mut more: Vec<(usize, usize, usize)> = Vec::new();
     for bi in 0..borders.len() {
         let (e, a, b) = borders[bi];
         m.skip = e as isize;
@@ -741,26 +763,29 @@ fn one_exit_areas(
                 if m.partner[x] < 0 {
                     continue;
                 }
-                let g = m.grow(x, y as isize, e as isize, -1, -1, limit, false);
-                if let Some(bad) = try_area(g, visit) {
-                    return Some(bad);
+                if m.grow(x, y as isize, e as isize, -1, -1, limit, false) {
+                    if let Some(bad) = try_area(&m.area, visit) {
+                        return Some(bad);
+                    }
                 }
                 continue;
             }
-            let Some(reach) = m.grow(x, -1, e as isize, -1, -1, 2 * limit, true) else { continue };
+            if !m.grow(x, -1, e as isize, -1, -1, 2 * limit, true) {
+                continue;
+            }
             reach_mark += 1;
-            for &t in &reach {
+            for &t in &m.area {
                 in_reach[t] = reach_mark;
             }
-            let mut more: Vec<(usize, usize, usize)> = Vec::new();
-            for &u in &reach {
+            more.clear();
+            for &u in &m.area {
                 if m.shaded[u] != m.shaded[x] {
                     continue;
                 }
-                for j in 0..m.nbr[u].len() {
-                    let z = m.nbr[u][j];
-                    if m.via[u][j] != e && in_reach[z] == reach_mark {
-                        more.push((u, z, m.via[u][j]));
+                for j in u * STRIDE..u * STRIDE + m.deg[u] as usize {
+                    let z = m.nbr[j];
+                    if m.via[j] != e && in_reach[z] == reach_mark {
+                        more.push((u, z, m.via[j]));
                     }
                 }
             }
@@ -788,8 +813,9 @@ fn one_exit_areas(
                 if ways == 2 {
                     if m.partner[x] >= 0 {
                         let s2 = m.skip2;
-                        let g = m.grow(x, y as isize, e as isize, s2, -1, limit, false);
-                        bad = try_area(g, visit);
+                        if m.grow(x, y as isize, e as isize, s2, -1, limit, false) {
+                            bad = try_area(&m.area, visit);
+                        }
                     }
                 } else {
                     for k in i + 1..more.len() {
@@ -801,8 +827,9 @@ fn one_exit_areas(
                         mend(&mut m, more[k].0, more[k].1);
                         if m.partner[x] >= 0 {
                             let (s2, s3) = (m.skip2, m.skip3);
-                            let g = m.grow(x, y as isize, e as isize, s2, s3, limit, false);
-                            bad = try_area(g, visit);
+                            if m.grow(x, y as isize, e as isize, s2, s3, limit, false) {
+                                bad = try_area(&m.area, visit);
+                            }
                         }
                         m.skip3 = -1;
                         m.rollback(base3);
