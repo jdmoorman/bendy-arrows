@@ -1,6 +1,6 @@
 import type { CodeDifficulty } from './codec';
 import type { Rating } from './library-table';
-import { HINT_ORDER, STROKE_HINT_ORDER, applyStep, findHint, findStrokeHint, strokeFrom, type Deduction, type Hint, type LogicOptions, type LogicState, type RuleId } from './logic';
+import { HINT_ORDER, STROKE_HINT_ORDER, applyStep, findHint, findStrokeHint, smallBalance, strokeFrom, type Deduction, type Hint, type LogicOptions, type LogicState, type RuleId } from './logic';
 import { edgeCount, isOneShot, type Puzzle } from './model';
 
 /**
@@ -47,7 +47,7 @@ export function hintPoints(d: Deduction): number {
   if (d.rule === 'noSeal' || d.rule === 'bottlenecks') return 1;
   if (d.rule === 'loopDodge') return 2;
   if (d.rule === 'trial') return 4;
-  if (d.rule === 'balance') return (d.cells?.length ?? 0) <= 7 && d.segments.length <= 1 ? 2 : 4;
+  if (d.rule === 'balance') return smallBalance(d) ? 2 : 4;
   return 0;
 }
 

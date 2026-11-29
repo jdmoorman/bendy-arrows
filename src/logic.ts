@@ -317,12 +317,20 @@ const TRIAL_MAX_TILES = 150;
 /** The rules a trial runs: the quick, local ones. */
 const TRIAL_RULES: RuleId[] = ['corners', 'passages', 'continue', 'noLoops', 'noFinish'];
 
-/** Does this state break, as far as the trial rules can tell? Returns how. */
-function breaks(p: Puzzle, start: LogicState): { phrase: string; cells: number[]; state: LogicState } | null {
+/** How a state breaks, as far as the trial rules can tell. */
+type Break = { phrase: string; cells: number[]; state: LogicState };
+
+/**
+ * Run the trial rules on a state, round after round (up to `maxRounds`), until they stall or the
+ * state breaks: the state they reach, and how it broke (if it did).
+ */
+function quickRun(p: Puzzle, start: LogicState, maxRounds: number): { state: LogicState; broke: Break | null } {
   let state = start;
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < maxRounds; i++) {
     const loop = earlyLoop(p, state);
-    if (loop) return { phrase: 'the lines would close a loop too soon', cells: loop, state };
+    if (loop) return { state, broke: { phrase: 'the lines would close a loop too soon', cells: loop, state } };
+    const finish = earlyFinish(p, state);
+    if (finish) return { state, broke: { phrase: 'the path would reach its end too soon', cells: finish, state } };
     const step = logicStep(p, state, TRIAL_RULES);
     if (step.contradiction) {
       const c = step.contradiction;
@@ -332,42 +340,49 @@ function breaks(p: Puzzle, start: LogicState): { phrase: string; cells: number[]
           : c.reason === 'A tile has too few ways in or out.'
             ? 'a tile would be left with too few ways in or out'
             : 'the rules would contradict each other';
-      return { phrase: i ? `the quick rules would soon find that ${phrase}` : phrase, cells: c.cells ?? [c.cell], state };
+      return { state, broke: { phrase: i ? `the quick rules would soon find that ${phrase}` : phrase, cells: c.cells ?? [c.cell], state } };
     }
-    if (step.solved || (!step.segments.length && !step.xs.length)) return null;
+    if (step.solved || (!step.segments.length && !step.xs.length)) break;
     state = applyStep(state, step);
   }
-  return null;
+  return { state, broke: null };
+}
+
+/** Does this state break, as far as the trial rules can tell? Returns how. */
+function breaks(p: Puzzle, start: LogicState): Break | null {
+  return quickRun(p, start, 40).broke;
 }
 
 /**
- * A one-shot's version of `breaks`: from a supposition at the stroke's head, carry the stroke on
- * only (the quick rules' lines out of its head, one after another) and see whether that breaks;
- * nothing else on the board is drawn, so any contradiction comes from extending the path.
+ * A one-shot's version of `breaks`: from a supposition at the stroke's head, run the quick rules
+ * over the whole board until they stall (or break), then keep only the lines joined (through
+ * lines) to the head, dropping every other line and X mark they drew: only the path carried on
+ * counts. Breaks if that path does; else again from it, while it grows.
  */
-function strokeBreaks(p: Puzzle, start: LogicState, head: number): { phrase: string; cells: number[]; state: LogicState } | null {
+function strokeBreaks(p: Puzzle, start: LogicState, head: number): Break | null {
   let state = start;
-  let tip = head;
-  const rules = new Set(TRIAL_RULES);
-  for (let i = 0; i < 4 * p.w * p.h; i++) {
-    const an = analyse(p, state, rules);
-    if (an.kind === 'contradiction') {
-      const phrase =
-        an.reason === 'A tile has too many lines.'
-          ? 'a tile would end up with too many lines'
-          : an.reason === 'A tile has too few ways in or out.'
-            ? 'a tile would be left with too few ways in or out'
-            : 'the rules would contradict each other';
-      return { phrase: i ? `carrying the path on, ${phrase}` : phrase, cells: an.cells ?? [an.cell], state };
+  for (;;) {
+    const run = quickRun(p, state, edgeCount(p) + 1);
+    const joined = new Set([head]);
+    const kept = new Set(state.segments);
+    for (const e of kept) edgeCells(p, e).forEach((c) => joined.add(c));
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const e of run.state.segments) {
+        if (kept.has(e)) continue;
+        const [x, y] = edgeCells(p, e);
+        if (!joined.has(x) && !joined.has(y)) continue;
+        kept.add(e);
+        joined.add(x).add(y);
+        grew = true;
+      }
     }
-    if (an.kind === 'solved') return null;
-    // The next line out of the stroke's tip, if a rule forces one.
-    const next = an.deductions.flatMap((d) => d.segments).find((e) => !state.segments.has(e) && edgeCells(p, e).includes(tip));
-    if (next === undefined) return null;
-    tip = edgeCells(p, next).find((c) => c !== tip)!;
-    state = { segments: new Set([...state.segments, next]), xs: state.xs };
+    const next: LogicState = { segments: kept, xs: start.xs };
+    const broke = quickRun(p, next, 1).broke;
+    if (broke) return kept.size > start.segments.size + 1 ? { ...broke, phrase: `carrying the path on, ${broke.phrase}` } : broke;
+    if (kept.size === state.segments.size) return null;
+    state = next;
   }
-  return null;
 }
 
 /** Tiles of a loop among the lines (a path never closes one). */
@@ -391,6 +406,23 @@ function earlyLoop(p: Puzzle, state: LogicState): number[] | null {
   return null;
 }
 
+/** Tiles of a path joining both ends while open tiles are left off it (it finishes too soon). */
+function earlyFinish(p: Puzzle, state: LogicState): number[] | null {
+  const [s, t] = endpointCells(p);
+  if (s === undefined || t === undefined) return null;
+  const on = new Set([s]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const e of state.segments) {
+      const [a, b] = edgeCells(p, e);
+      if (on.has(a) === on.has(b)) continue;
+      on.add(a).add(b);
+      grew = true;
+    }
+  }
+  return on.has(t) && on.size < openCells(p).length ? [...on] : null;
+}
+
 /**
  * One-step trial: try a line (then an X) on each open border and run the quick rules; if that
  * breaks, the border must be the other way. Borders nearest `focus` (a one-shot's head) are
@@ -398,8 +430,7 @@ function earlyLoop(p: Puzzle, state: LogicState): number[] | null {
  */
 function trialDeduction(p: Puzzle, state: LogicState, closed: Set<number>, focus?: number): Deduction | null {
   let borders = openBorders(p, state, closed);
-  // A one-shot (its stroke's head the focus): only the head's borders, and only the stroke
-  // carried on from them counts (see strokeBreaks).
+  // A one-shot (its stroke's head the focus): only the head's borders (see strokeBreaks).
   if (focus !== undefined) borders = borders.filter((e) => edgeCells(p, e).includes(focus));
   const test = (st: LogicState, e: number, line: boolean) => {
     if (focus === undefined) return breaks(p, st);
@@ -697,8 +728,15 @@ function movePlaces(ds: Deduction[], state: LogicState): number {
 
 /** Simplest rules first: the order hints are chosen in. */
 export const HINT_ORDER: RuleId[] = ['continue', 'corners', 'passages', 'noLoops', 'noFinish', 'bottlenecks', 'noSeal', 'loopDodge', 'balance'];
-/** A one-shot's hints: HINT_ORDER, with the One-step trial at the stroke's head before the checkerboard rules. */
+/**
+ * A one-shot's hints: HINT_ORDER, with the One-step trial at the stroke's head before the
+ * checkerboard rules (all but the small steps: see smallBalance and findStrokeHint).
+ */
 export const STROKE_HINT_ORDER: RuleId[] = [...HINT_ORDER.filter((r) => r !== 'balance'), 'trial', 'balance'];
+/** A small Checkerboard balance step: an area of up to 7 tiles drawing at most one line (2 points; one-shots take it before the trial). */
+export function smallBalance(d: Deduction): boolean {
+  return d.rule === 'balance' && (d.cells?.length ?? 0) <= 7 && d.segments.length <= 1;
+}
 /** HINT_ORDER with the One-step trial last, used only when it is passed in explicitly. */
 const HINT_ORDER_ALL: RuleId[] = [...HINT_ORDER, 'trial'];
 
@@ -766,16 +804,25 @@ export function findStrokeHint(p: Puzzle, stroke: Set<number>, head: number, opt
   let found: Deduction | undefined;
   // The X-mark deductions of each round, in order.
   let crossed: Deduction[][] = [];
-  for (let k = 1; !found && k <= order.length; k++) {
-    const use = new Set(order.slice(0, k));
+  // Each stage adds the next rule; but before the trial, a stage with only the small
+  // checkerboard steps (the trial comes before the bigger ones).
+  const stages: { use: Set<RuleId>; small?: boolean }[] = [];
+  for (let k = 1; k <= order.length; k++) {
+    if (order[k - 1] === 'trial' && allowed.has('balance')) stages.push({ use: new Set([...order.slice(0, k - 1), 'balance']), small: true });
+    stages.push({ use: new Set(order.slice(0, k)) });
+  }
+  for (let k = 0; !found && k < stages.length; k++) {
+    const { use, small } = stages[k];
+    const ok = (x: Deduction) => !small || x.rule !== 'balance' || smallBalance(x);
     let state = base;
     crossed = [];
     for (let round = 0; !found && round <= edgeCount(p); round++) {
-      const an = round === 0 && k === order.length ? all : analyse(p, state, use, opts);
+      const an = round === 0 && k === stages.length - 1 ? all : analyse(p, state, use, opts);
       if (an.kind !== 'open') break;
-      found = simplest(an.deductions.filter((x) => next(x) !== undefined), order);
+      const ds = an.deductions.filter(ok);
+      found = simplest(ds.filter((x) => next(x) !== undefined), order);
       if (found) break;
-      const fresh = an.deductions.filter((x) => x.xs.some((e) => !state.xs.has(e)));
+      const fresh = ds.filter((x) => x.xs.some((e) => !state.xs.has(e)));
       if (!fresh.length) break;
       crossed.push(fresh);
       state = { segments: stroke, xs: new Set([...state.xs, ...fresh.flatMap((x) => x.xs)]) };
