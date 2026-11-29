@@ -37,7 +37,7 @@ export const ALL_PACKS: LevelPack[] = [
       'B0VN9qFvUoTaXAA',
       'B0ZF3KExT6PToA',
       'B0ZF1qEroVuh0A',
-      'B2c9xiFiNkfBG4A',
+      'B0c9xiFiNkfBG4A',
       'B0VNHKGpK8iBm0g',
       'B2c95yExcr4U2A',
       'B2Y9waEitTU6oA',
@@ -70,7 +70,7 @@ export const ALL_PACKS: LevelPack[] = [
       'B0VNHaPOjOeA',
       'B0VFuCE3agQr',
       'B2VN1qFqTqBGjIA',
-      'B2VNKrKWqag',
+      'B0VNKrKWqag',
       'B2VU9Cj9J-YQ',
       'B2dMoAzlzCAcwA',
       'B2Y9vqFIY0BrAA',
@@ -222,7 +222,7 @@ export const ALL_PACKS: LevelPack[] = [
     levels: [
       'Byc9MbLIuaA',
       'ByZFIiPSz3ww',
-      'B2c8pLHf819zOEiEjOA',
+      'B0c8pLHf819zOEiEjOA',
     ],
   },
 ];

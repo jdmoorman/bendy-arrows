@@ -255,7 +255,9 @@ describe('sample difficulty', async () => {
 });
 
 describe('hint choice', async () => {
-  const { findHint, deductions } = await import('../src/logic');
+  const { findHint, deductions, HINT_ORDER } = await import('../src/logic');
+  // Dodge the loop comes before Checkerboard balance: left out, so these test balance's choices.
+  const noDodge = HINT_ORDER.filter((r) => r !== 'loopDodge');
   const { SAMPLES } = await import('./samples');
   const { decodePuzzle } = await import('../src/codec');
   const { EASY_RULES } = await import('../src/generator');
@@ -265,7 +267,7 @@ describe('hint choice', async () => {
       const p = decodePuzzle(s.code);
       // Where the easy rules get stuck, the hint must use Checkerboard balance.
       const state = runToEnd(p, EASY_RULES).state;
-      const h = findHint(p, state);
+      const h = findHint(p, state, noDodge);
       if (h.kind !== 'deduction' || h.deduction.rule !== 'balance') continue;
       tried++;
       const all = deductions(p, state, ['balance']);
@@ -281,7 +283,7 @@ describe('hint choice', async () => {
     // Turned review 11: after the easy rules, the bottom-right block (6 tiles, 3 with exits) and
     // most of the top half (22 tiles, 2 with exits) both work; a player checks the block.
     const p = decodePuzzle('BjHpEQjpSBKA');
-    const h = findHint(p, runToEnd(p, EASY_RULES).state);
+    const h = findHint(p, runToEnd(p, EASY_RULES).state, noDodge);
     expect(h.kind === 'deduction' && h.deduction.cells?.length).toBe(6);
   });
 });
@@ -294,6 +296,23 @@ describe('more rules', () => {
     p.walls.add(edgeBetween(p, 1, 2));
     const state: LogicState = { segments: new Set([edgeBetween(p, 4, 8), edgeBetween(p, 5, 6)]), xs: new Set() };
     expect(logicStep(p, state, ['noSeal']).xs).toContain(edgeBetween(p, 4, 5));
+  });
+});
+
+describe('dodge the loop', () => {
+  // 5x5. Tile 1 (top row) is empty with three ways out: left to 0, down to 6, right to 2.
+  // The piece 0-5-10-11-6 joins 0 and 6, so going left and down would close a loop.
+  const piece: [number, number][] = [[0, 0], [1, 0], [2, 0], [2, 1], [1, 1]];
+  test('the third way out gets the line', () => {
+    const p = board(5, 5);
+    const step = logicStep(p, { segments: pathEdges(p, piece), xs: new Set() }, ['loopDodge']);
+    expect(step.segments).toEqual([edgeBetween(p, 1, 2)]);
+    expect(step.byRule.loopDodge).toBe(1);
+  });
+  test('nothing when the two tiles are on different pieces', () => {
+    const p = board(5, 5);
+    const segments = new Set([edgeBetween(p, 0, 5), edgeBetween(p, 6, 11)]);
+    expect(logicStep(p, { segments, xs: new Set() }, ['loopDodge']).segments).toEqual([]);
   });
 });
 

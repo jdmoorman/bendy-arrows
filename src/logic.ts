@@ -13,6 +13,7 @@ export type RuleId =
   | 'continue'
   | 'noLoops'
   | 'noFinish'
+  | 'loopDodge'
   | 'noSeal'
   | 'bottlenecks'
   | 'balance'
@@ -47,6 +48,11 @@ export const RULES: RuleInfo[] = [
     id: 'bottlenecks',
     label: 'Bottlenecks',
     hint: 'An area reachable through only two borders uses both (or just one, when one end of the path is inside).',
+  },
+  {
+    id: 'loopDodge',
+    label: 'Dodge the loop',
+    hint: 'An empty tile with three ways out uses the third when going through the other two would close a loop.',
   },
   {
     id: 'balance',
@@ -231,6 +237,7 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
   const open = openCells(p);
   const closed = closedBorders(p, state, need);
   const deductions: Deduction[] = [];
+  const pieces = enabled.has('loopDodge') ? drawnPieces(p, state) : null;
   let allDone = true;
   for (const c of open) {
     const a = cellEdges(p, c).filter((e) => isUsableEdge(p, e) && !state.xs.has(e) && (state.segments.has(e) || !closed.has(e)));
@@ -248,6 +255,10 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
       if (drawn.length > 0 || need[c] === 1) rule = 'continue';
       else rule = isHorizontalEdge(p, free[0]) === isHorizontalEdge(p, free[1]) ? 'passages' : 'corners';
       if (enabled.has(rule)) deductions.push({ rule, cell: c, segments: free, xs: [] });
+    }
+    if (pieces && drawn.length === 0 && need[c] === 2 && a.length === 3) {
+      const d = loopDodge(p, c, a, pieces);
+      if (d) deductions.push(d);
     }
   }
   if (allDone) {
@@ -472,7 +483,7 @@ function stepFrom(p: Puzzle, state: LogicState, an: Analysis): StepResult {
  * (Hints use HINT_ORDER instead: there the choice of move matters, here only speed.)
  */
 const SPEED_TIERS: RuleId[][] = [
-  ['continue', 'corners', 'passages', 'noLoops', 'noFinish'],
+  ['continue', 'corners', 'passages', 'noLoops', 'noFinish', 'loopDodge'],
   ['noSeal'],
   ['bottlenecks', 'balance'],
   ['trial'],
@@ -524,7 +535,7 @@ export function runLogic(p: Puzzle, rules: Iterable<RuleId>, start: LogicState =
 }
 
 /** The rules outside the editor's "Easy rules" group. */
-export const ADVANCED_RULES: RuleId[] = ['balance', 'trial'];
+export const ADVANCED_RULES: RuleId[] = ['loopDodge', 'balance', 'trial'];
 
 /** One hint a player needed: its rule, and for area rules how many tiles the area had. */
 export interface HintStep {
@@ -685,7 +696,7 @@ function movePlaces(ds: Deduction[], state: LogicState): number {
 }
 
 /** Simplest rules first: the order hints are chosen in. */
-export const HINT_ORDER: RuleId[] = ['continue', 'corners', 'passages', 'noLoops', 'noFinish', 'bottlenecks', 'noSeal', 'balance'];
+export const HINT_ORDER: RuleId[] = ['continue', 'corners', 'passages', 'noLoops', 'noFinish', 'bottlenecks', 'noSeal', 'loopDodge', 'balance'];
 /** A one-shot's hints: HINT_ORDER, with the One-step trial at the stroke's head before the checkerboard rules. */
 export const STROKE_HINT_ORDER: RuleId[] = [...HINT_ORDER.filter((r) => r !== 'balance'), 'trial', 'balance'];
 /** HINT_ORDER with the One-step trial last, used only when it is passed in explicitly. */
@@ -944,6 +955,8 @@ export function hintPrompt(p: Puzzle, state: LogicState, d: Deduction): { cells:
       return { cells: sides, text: 'A line between these tiles would close a loop.' };
     case 'noFinish':
       return { cells: sides, text: 'A line between these tiles would join both ends of the path before every tile is used.' };
+    case 'loopDodge':
+      return { cells: [d.cell], text: 'This tile has three ways out and needs two of them, but two of them lead to the two ends of one piece of the path.' };
     case 'trial':
       // The border's two tiles; the play view also shows the supposition's lines faintly and where it breaks.
       return { cells: sides, text: reasoning(d.why!) };
@@ -1072,6 +1085,31 @@ function drawnPieces(p: Puzzle, state: LogicState): Pieces {
     order.push(walk.length === tiles.length ? walk : null);
   }
   return { of, order };
+}
+
+/**
+ * Dodge the loop: an empty tile (not a path end) with three ways out uses two of them. If the
+ * tiles beyond two of them are the loose ends of one drawn piece, using that pair would close a
+ * loop, so every pair it can use includes the third: the path must go that way.
+ */
+function loopDodge(p: Puzzle, c: number, ways: number[], pieces: Pieces): Deduction | null {
+  const beyond = ways.map((e) => edgeCells(p, e).find((x) => x !== c)!);
+  for (let i = 0; i < 3; i++) {
+    const [j, k] = [0, 1, 2].filter((x) => x !== i);
+    // Two different tiles of one piece, each with a way out to c (so not yet full): its two loose ends.
+    if (pieces.of[beyond[j]] < 0 || pieces.of[beyond[j]] !== pieces.of[beyond[k]]) continue;
+    const order = pieces.order[pieces.of[beyond[j]]];
+    const dir = (e: number) => DIR_NAMES(p, c, e);
+    return {
+      rule: 'loopDodge',
+      cell: c,
+      segments: [ways[i]],
+      xs: [],
+      size: order?.length ?? 1,
+      why: `The highlighted tile has three ways out and needs two of them; going ${dir(ways[j])} and ${dir(ways[k])} would close a loop, so the path must go ${dir(ways[i])}.`,
+    };
+  }
+  return null;
 }
 
 /** No early finish: borders that would join both ends of the path before every tile is used. */

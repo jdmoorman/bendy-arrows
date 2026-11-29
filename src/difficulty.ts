@@ -39,12 +39,13 @@ export function ratingHints(r: Rating): HintCount | null {
 }
 
 /**
- * A hint's points: the rules up to No early finish 0; No sealed areas and Bottlenecks 1;
+ * A hint's points: the rules up to No early finish 0; No sealed areas and Bottlenecks 1; Dodge the loop 2;
  * Checkerboard balance about an area of up to 7 tiles drawing at most one line 2, a bigger
  * area or more lines 4; the One-step trial 4.
  */
 export function hintPoints(d: Deduction): number {
   if (d.rule === 'noSeal' || d.rule === 'bottlenecks') return 1;
+  if (d.rule === 'loopDodge') return 2;
   if (d.rule === 'trial') return 4;
   if (d.rule === 'balance') return (d.cells?.length ?? 0) <= 7 && d.segments.length <= 1 ? 2 : 4;
   return 0;

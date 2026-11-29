@@ -103,8 +103,8 @@ export function logicSolves(p: Puzzle, rules: RuleId[], opts: LogicOptions = {})
 /** The rules difficulty is rated with: all of them. */
 export const RATING_RULES: RuleId[] = ALL_RULES;
 
-/** Every rated rule except Checkerboard balance: what an Easy puzzle may need. */
-export const EASY_RULES: RuleId[] = RATING_RULES.filter((r) => r !== 'balance');
+/** Every rated rule except the advanced ones (Dodge the loop, Checkerboard balance): what an Easy puzzle may need. */
+export const EASY_RULES: RuleId[] = RATING_RULES.filter((r) => !ADVANCED_RULES.includes(r));
 
 /** Largest Checkerboard balance area (in tiles) a Medium puzzle may need. */
 export const MEDIUM_BALANCE_AREA = 8;
@@ -386,7 +386,7 @@ export type SimplifyGoal = 'easy' | 'minimal';
 /** Why a puzzle doesn't meet a Simplify goal. */
 export type GoalFailure = 'not unique' | 'not easy';
 
-/** The editor's Easy rules group (everything but the checkerboard rules), as hint counts use. */
+/** The editor's Easy rules group (everything but the advanced rules), as hint counts use. */
 const EASY_GROUP = ALL_RULES.filter((r) => !ADVANCED_RULES.includes(r));
 const isUnique = (p: Puzzle) => solve(p, { maxSolutions: 2, nodeLimit: NODE_LIMIT }).status === 'unique';
 /** Whether the easy rules alone (or the rules given) solve the puzzle (draw the whole stroke, for a one-shot). */
