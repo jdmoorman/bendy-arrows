@@ -817,18 +817,6 @@ img.icon {
   flex: 1 1 0;
 }
 
-.editor-actions {
-  display: contents;
-}
-
-.editor-actions > .btn {
-  flex: 1 1 0;
-}
-
-.editor-actions > .btn.icon-only {
-  flex: 0 0 var(--tap);
-}
-
 .actions-row .btn {
   padding: 0 10px;
 }
@@ -1291,7 +1279,7 @@ img.icon {
   min-width: 0;
 }
 
-/* The four editing tools fill their row (beside Suggest), each as wide as its name needs. */
+/* The four editing tools fill their row (beside Suggest and One-shot), each as wide as its name needs. */
 .toolbar-row .segmented .seg-btn {
   padding: 0 6px;
 }
@@ -1305,7 +1293,7 @@ img.icon {
   padding: 0 4px;
 }
 
-/* Suggest, after the tools: as wide as it needs. */
+/* Suggest and One-shot, after the tools: each as wide as it needs. */
 .tool-row > .btn {
   flex: 0 0 auto;
   padding: 0 8px;
@@ -2208,7 +2196,8 @@ img.icon {
   background: var(--accent);
   transition: width 0.15s linear;
 }
-.tool-row .btn.busy {
+.tool-row .btn.busy,
+.logic-row .btn.busy {
   animation: simplify-busy 1s ease-in-out infinite alternate;
 }
 /* Suggest working without a known length (where ends could go): a sliding bar. */

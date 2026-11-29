@@ -28,7 +28,8 @@ import {
 } from './model';
 import { CELL, padFor, renderBoard } from './render';
 import { missingEnds } from './rules';
-import { ADVANCED_RULES, applyStep, logicContradiction, trialPreview, findHint, HINT_ORDER, STROKE_HINT_ORDER, findStrokeHint, RULES, runLogic, TRIAL_RULE, runStroke, strokeFrom, type LogicCheck, type LogicOptions, type LogicState, type RuleId } from './logic';
+import type { LogicReply, LogicRequest } from './logic.worker';
+import { applyStep, logicContradiction, trialPreview, findHint, HINT_ORDER, STROKE_HINT_ORDER, findStrokeHint, RULES, runLogic, TRIAL_RULE, strokeFrom, type LogicCheck, type LogicOptions, type LogicState, type RuleId } from './logic';
 import { Storage } from './storage';
 import { tileFixesInBackground, type FixesRun } from './solver-client';
 import type { EndFix } from './solver';
@@ -125,8 +126,6 @@ export class EditorView {
   private undoBtn: HTMLButtonElement;
   private redoBtn: HTMLButtonElement;
   private toolBtns: Record<Tool, HTMLButtonElement>;
-  /** Extra controls appended by other modules (e.g. the uniqueness check). */
-  readonly actions: HTMLElement;
 
   // Per-gesture state.
   private changed = false;
@@ -147,6 +146,10 @@ export class EditorView {
   /** The logic state before each step (or fast forward), for stepping back. */
   private logicHistory: { logic: LogicState; steps: number }[] = [];
   private logicBackBtn!: HTMLButtonElement;
+  /** Run all's worker while it runs (tap again to stop), and its button. */
+  private runAll: Worker | null = null;
+  private runAllId = 0;
+  private runAllBtn!: HTMLButtonElement;
   private logicNote = '';
   /** The rules the logic tools use: always the hint engine's, as in Play. */
   private get logicRules(): RuleId[] {
@@ -191,6 +194,7 @@ export class EditorView {
               <button class="seg-btn" data-tool="path" title="Draw the lines you want the path to take: logic steps build on them, and Fill obstacles fills in every tile and border without a line">Path</button>
             </div>
             <button class="btn stacked" data-act="suggest" title="Suggest walls: the change (a wall added, taken away or moved) after which the puzzle scores the most difficulty points with the hints' rules (takes a moment; tap again to stop)">${ICONS.bulb}<span>Suggest</span></button>
+            <button class="btn stacked" data-act="oneshot" aria-pressed="false" title="One-shot: the path is drawn in one stroke from the tail, and hints and logic follow it">${ICONS.route}<span>One-shot</span></button>
           </div>
         </details>
         <details class="toolbar-section" open data-section="Obstacles">
@@ -204,14 +208,10 @@ export class EditorView {
         <details class="toolbar-section" open data-section="Solver">
           <summary class="toolbar-title"><span class="toolbar-chevron">${ICONS.chevron}</span>Solver</summary>
           <div class="toolbar-row logic-row">
-            <button class="btn" data-act="oneshot" aria-pressed="false" title="One-shot: the path is drawn in one stroke from the tail, and hints and logic follow it">One-shot</button>
-            <span class="editor-actions"></span>
-          </div>
-          <div class="toolbar-row logic-row">
             <button class="btn stacked" data-logic="reset" title="Reset: clear every line, drawn or found by logic">${ICONS.rewind}<span>Reset</span></button>
             <button class="btn stacked" data-logic="back" title="Undo the last logic step">${ICONS.stepBack}<span>Back</span></button>
             <button class="btn stacked" data-logic="step" title="Logic step">${ICONS.step}<span>Step</span></button>
-            <button class="btn stacked" data-logic="fast" title="Apply easy rules until stuck">${ICONS.fastForward}<span>Easy rules</span></button>
+            <button class="btn stacked" data-logic="fast" title="Run all: apply every rule until stuck (tap again to stop)">${ICONS.fastForward}<span>Run all</span></button>
           </div>
         </details>
         <details class="toolbar-section" open data-section="Transform Grid">
@@ -250,7 +250,6 @@ export class EditorView {
     this.status = this.el.querySelector('.status')!;
     this.undoBtn = this.el.querySelector('[data-act=undo]')!;
     this.redoBtn = this.el.querySelector('[data-act=redo]')!;
-    this.actions = this.el.querySelector('.editor-actions')!;
     const q = <T extends Element>(s: string) => this.el.querySelector(s) as T;
     this.toolBtns = {
       tiles: q('[data-tool=tiles]'),
@@ -293,7 +292,8 @@ export class EditorView {
     q<HTMLButtonElement>('[data-logic=step]').addEventListener('click', () => this.stepLogic());
     this.logicBackBtn = q<HTMLButtonElement>('[data-logic=back]');
     this.logicBackBtn.addEventListener('click', () => this.stepLogicBack());
-    q<HTMLButtonElement>('[data-logic=fast]').addEventListener('click', () => this.fastForwardLogic());
+    this.runAllBtn = q<HTMLButtonElement>('[data-logic=fast]');
+    this.runAllBtn.addEventListener('click', () => (this.runAll ? this.cancelRunAll() : this.fastForwardLogic()));
     q<HTMLButtonElement>('[data-logic=reset]').addEventListener('click', () => {
       const drawn = this.plan.size > 0;
       this.plan.clear();
@@ -426,6 +426,7 @@ export class EditorView {
   // --- Logic helper -------------------------------------------------------
 
   private resetLogic() {
+    this.cancelRunAll();
     this.clearFixes();
     this.faintLines = new Set();
     // The logic starts from the lines drawn with the Desired solution tool.
@@ -441,6 +442,7 @@ export class EditorView {
   }
 
   private stepLogic() {
+    this.cancelRunAll();
     this.faintLines = new Set();
     this.clearMessage();
     const p = this.puzzle;
@@ -487,41 +489,60 @@ export class EditorView {
     this.render();
   }
 
-  /** Take hint-sized steps with the easy rules until they find nothing more. */
+  /** Run every rule (the hints') until they find nothing more, as one step, in a worker (it can take a while). */
   private fastForwardLogic() {
-    this.faintLines = new Set();
+    this.cancelRunAll();
     const p = this.puzzle;
-    const rules = this.logicRules.filter((r) => !ADVANCED_RULES.includes(r));
-    const before = { logic: this.logic, steps: this.logicSteps };
-    // Speed matters here, not the order a hint would pick: run the easy rules to the end.
-    const run = isOneShot(p) ? runStroke(p, rules, this.logic, this.logicOpts) : runLogic(p, rules, this.logic, this.logicOpts);
-    const fresh = new Set([...run.state.segments, ...run.state.xs].filter((e) => !this.logic.segments.has(e) && !this.logic.xs.has(e)));
-    const lines = [...run.state.segments].filter((e) => !this.logic.segments.has(e)).length;
-    const xs = fresh.size - lines;
-    if (fresh.size) {
-      // The whole fast forward counts as one step, so Back undoes it in one go.
-      this.logicHistory.push(before);
-      this.logic = run.state;
-      this.logicSteps++;
-    }
-    this.clearMessage();
-    this.logicFresh = fresh;
-    this.logicFocus = new Set();
-    this.logicFocusChecker = false;
-    this.logicTrial = null;
-    const c = run.contradiction;
-    this.logicBad = c ? (c.cells ?? [c.cell]) : [];
-    const added = [lines ? `+${lines} line${lines === 1 ? '' : 's'}` : '', xs ? `+${xs} X` : ''].filter(Boolean).join(', ');
-    if (c) this.showContradiction(c.reason, c.fixCells);
-    else if (!run.solved && isOneShot(p) && this.strokeStuckProblem(rules)) return;
-    else if (run.solved) this.setMessage(`Fast forward: ${added ? added + ', and ' : ''}the easy rules solve it!`, 'success');
-    else {
-      this.logicNote = fresh.size ? `Fast forward: ${added}. The easy rules find nothing more.` : 'The easy rules find nothing more.';
-      this.render();
-    }
+    const start = this.logic;
+    const before = { logic: start, steps: this.logicSteps };
+    const id = ++this.runAllId;
+    const worker = new Worker(new URL('./logic.worker.ts', import.meta.url), { type: 'module' });
+    this.runAll = worker;
+    this.runAllBtn.classList.add('busy');
+    worker.onmessage = (ev: MessageEvent<LogicReply>) => {
+      const r = ev.data;
+      if (r.id !== this.runAllId) return;
+      this.cancelRunAll();
+      const state: LogicState = { segments: new Set(r.segments), xs: new Set(r.xs) };
+      const fresh = new Set([...state.segments, ...state.xs].filter((e) => !start.segments.has(e) && !start.xs.has(e)));
+      const lines = [...state.segments].filter((e) => !start.segments.has(e)).length;
+      const xs = fresh.size - lines;
+      if (fresh.size) {
+        // The whole run counts as one step, so Back undoes it in one go.
+        this.logicHistory.push(before);
+        this.logic = state;
+        this.logicSteps++;
+      }
+      this.clearMessage();
+      this.faintLines = new Set(r.faint);
+      this.logicFresh = fresh;
+      this.logicFocus = new Set();
+      this.logicFocusChecker = false;
+      this.logicTrial = null;
+      const c = r.contradiction;
+      this.logicBad = c ? (c.cells ?? [c.cell]) : [];
+      const added = [lines ? `+${lines} line${lines === 1 ? '' : 's'}` : '', xs ? `+${xs} X` : ''].filter(Boolean).join(', ');
+      if (c) this.showContradiction(c.reason, c.fixCells);
+      else if (r.solved) this.setMessage(`Run all: ${added ? added + ', and ' : ''}the rules solve it!`, 'success');
+      else {
+        this.logicNote = fresh.size ? `Run all: ${added}. The rules find nothing more.` : 'The rules find nothing more.';
+        this.render();
+      }
+    };
+    worker.postMessage({ id, code: encodePuzzle(p), rules: this.logicRules, opts: this.logicOpts, segments: [...start.segments], xs: [...start.xs] } satisfies LogicRequest);
+  }
+
+  /** Stop Run all, if it's running. */
+  private cancelRunAll() {
+    if (!this.runAll) return;
+    this.runAll.terminate();
+    this.runAll = null;
+    this.runAllId++;
+    this.runAllBtn.classList.remove('busy');
   }
 
   private stepLogicBack() {
+    this.cancelRunAll();
     this.faintLines = new Set();
     const prev = this.logicHistory.pop();
     if (!prev) return;

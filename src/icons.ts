@@ -28,6 +28,7 @@ export const ICONS = {
   plus: icon('plus.svg'),
   minus: icon('minus.svg'),
   edit: icon('edit.svg'),
+  route: icon('route.svg'),
   settings: icon('settings.svg'),
   rotateLeft: icon('rotate-left.svg'),
   reset: icon('reset.svg'),
