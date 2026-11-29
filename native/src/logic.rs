@@ -1,0 +1,2186 @@
+//! The deduction rules, hints and journeys, as src/logic.ts. Orders (of deductions, of sets)
+//! follow the TS exactly, since hints and ratings pick the first of equals.
+
+use crate::model::{OSet, Puzzle};
+use crate::rules::check_solution;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Rule {
+    Continue,
+    Corners,
+    Passages,
+    NoLoops,
+    NoFinish,
+    NoSeal,
+    Bottlenecks,
+    LoopDodge,
+    Balance,
+    Trial,
+}
+
+impl Rule {
+    pub fn name(self) -> &'static str {
+        match self {
+            Rule::Continue => "continue",
+            Rule::Corners => "corners",
+            Rule::Passages => "passages",
+            Rule::NoLoops => "noLoops",
+            Rule::NoFinish => "noFinish",
+            Rule::NoSeal => "noSeal",
+            Rule::Bottlenecks => "bottlenecks",
+            Rule::LoopDodge => "loopDodge",
+            Rule::Balance => "balance",
+            Rule::Trial => "trial",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Rule> {
+        ALL_RULES.iter().chain([Rule::Trial].iter()).copied().find(|r| r.name() == s)
+    }
+}
+
+use Rule::*;
+
+pub const ALL_RULES: [Rule; 9] = [Continue, Corners, Passages, NoLoops, NoFinish, NoSeal, Bottlenecks, LoopDodge, Balance];
+pub const ADVANCED_RULES: [Rule; 3] = [LoopDodge, Balance, Trial];
+pub const EASY_RULES: [Rule; 7] = [Continue, Corners, Passages, NoLoops, NoFinish, NoSeal, Bottlenecks];
+pub const HINT_ORDER: [Rule; 9] = [Continue, Corners, Passages, NoLoops, NoFinish, Bottlenecks, NoSeal, LoopDodge, Balance];
+pub const STROKE_HINT_ORDER: [Rule; 10] = [Continue, Corners, Passages, NoLoops, NoFinish, Bottlenecks, NoSeal, LoopDodge, Trial, Balance];
+const HINT_ORDER_ALL: [Rule; 10] = [Continue, Corners, Passages, NoLoops, NoFinish, Bottlenecks, NoSeal, LoopDodge, Balance, Trial];
+const TRIAL_RULES: [Rule; 7] = [Corners, Passages, Continue, NoLoops, NoFinish, NoSeal, Bottlenecks];
+
+/// A set of rules, as bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub struct Rules(pub u16);
+
+impl Rules {
+    pub fn of(rs: &[Rule]) -> Rules {
+        Rules(rs.iter().fold(0, |m, &r| m | 1 << r as u16))
+    }
+    #[inline]
+    pub fn has(self, r: Rule) -> bool {
+        self.0 & (1 << r as u16) != 0
+    }
+    pub fn with(self, r: Rule) -> Rules {
+        Rules(self.0 | 1 << r as u16)
+    }
+}
+
+/// Area sources for Checkerboard balance, as bits: mincut 1, mincut2 2, mincut3 4.
+pub const ALL_SOURCES: u8 = 7;
+
+#[derive(Clone, Debug)]
+pub struct Opts {
+    pub balance_max_area: usize,
+    pub sources: u8,
+    pub focus: Option<usize>,
+    pub lines_only: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts { balance_max_area: usize::MAX, sources: ALL_SOURCES, focus: None, lines_only: false }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LogicState {
+    pub segs: OSet,
+    pub xs: OSet,
+}
+
+impl LogicState {
+    pub fn marks(&self) -> usize {
+        self.segs.len() + self.xs.len()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    TooMany,
+    TooFew,
+    CutOffLoop,
+    Parity,
+    Disagree,
+    CutOff,
+    Balance,
+    OneBorder,
+    Stroke,
+}
+
+#[derive(Clone, Debug)]
+pub struct Contra {
+    pub cell: usize,
+    pub cells: Option<Vec<usize>>,
+    pub reason: Reason,
+}
+
+#[derive(Clone, Debug)]
+pub struct Ded {
+    pub rule: Rule,
+    pub cell: usize,
+    pub segs: Vec<usize>,
+    pub xs: Vec<usize>,
+    pub cells: Option<Vec<usize>>,
+    pub size: Option<usize>,
+    pub exit_tiles: Option<usize>,
+}
+
+impl Ded {
+    fn new(rule: Rule, cell: usize, segs: Vec<usize>, xs: Vec<usize>) -> Ded {
+        Ded { rule, cell, segs, xs, cells: None, size: None, exit_tiles: None }
+    }
+    fn size_key(&self) -> usize {
+        self.cells.as_ref().map(|c| c.len()).or(self.size).unwrap_or(1)
+    }
+}
+
+pub enum Analysis {
+    Contra(Contra),
+    Solved,
+    Open(Vec<Ded>),
+}
+
+const OBVIOUS_LOOP: usize = 6;
+const TRIAL_MAX_TILES: usize = 150;
+const MAX_CUTS: usize = 4000;
+const TWO_EXIT_AREA: usize = 30;
+const THREE_EXIT_AREA: usize = 16;
+
+#[inline]
+fn other(p: &Puzzle, e: usize, c: usize) -> usize {
+    let (a, b) = p.edge_cells(e);
+    if a == c {
+        b
+    } else {
+        a
+    }
+}
+
+#[inline]
+fn shaded(p: &Puzzle, c: usize) -> bool {
+    (c / p.w + c % p.w) % 2 == 1
+}
+
+pub fn needs(p: &Puzzle) -> Vec<i32> {
+    let mut need = vec![0; p.n()];
+    for c in 0..p.n() {
+        if !p.blocked.has(c) {
+            need[c] = 2;
+        }
+    }
+    for c in p.endpoint_cells() {
+        need[c] = 1;
+    }
+    need
+}
+
+fn parity_problem(p: &Puzzle, blocked: &dyn Fn(usize) -> bool) -> Option<Vec<usize>> {
+    let (mut s, mut w) = (0i64, 0i64);
+    for c in 0..p.n() {
+        if blocked(c) {
+            continue;
+        }
+        if shaded(p, c) {
+            s += 1
+        } else {
+            w += 1
+        }
+    }
+    let ends = p.endpoint_cells();
+    if (s - w).abs() > 1 {
+        return Some(vec![]);
+    }
+    if s != w {
+        let wrong: Vec<usize> = ends.iter().copied().filter(|&c| shaded(p, c) != (s > w)).collect();
+        if !wrong.is_empty() {
+            return Some(wrong);
+        }
+    } else if ends.len() == 2 && shaded(p, ends[0]) == shaded(p, ends[1]) {
+        return Some(ends);
+    }
+    None
+}
+
+pub fn board_parity(p: &Puzzle) -> Option<Contra> {
+    let wrong = parity_problem(p, &|c| p.blocked.has(c))?;
+    let open0 = (0..p.n()).find(|&c| !p.blocked.has(c)).unwrap_or(0);
+    Some(Contra { cell: wrong.first().copied().unwrap_or(open0), cells: Some(wrong), reason: Reason::Parity })
+}
+
+fn closed_borders(p: &Puzzle, st: &LogicState, need: &[i32]) -> Vec<bool> {
+    let mut closed = vec![false; p.edge_count()];
+    for c in 0..p.n() {
+        if p.blocked.has(c) {
+            continue;
+        }
+        let es = p.cell_edges(c);
+        if es.iter().filter(|&e| st.segs.has(e)).count() as i32 != need[c] {
+            continue;
+        }
+        for e in es.iter() {
+            if !st.segs.has(e) {
+                closed[e] = true;
+            }
+        }
+    }
+    for (e, size) in early_loop_edges(p, st, need) {
+        if size <= OBVIOUS_LOOP {
+            closed[e] = true;
+        }
+    }
+    closed
+}
+
+fn early_loop_edges(p: &Puzzle, st: &LogicState, need: &[i32]) -> Vec<(usize, usize)> {
+    let n = p.n();
+    let mut parent: Vec<usize> = (0..n).collect();
+    let mut size = vec![1usize; n];
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    let mut degree = vec![0i32; n];
+    for e in st.segs.iter() {
+        let (a, b) = p.edge_cells(e);
+        degree[a] += 1;
+        degree[b] += 1;
+        let ra = find(&mut parent, a);
+        let rb = find(&mut parent, b);
+        if ra != rb {
+            parent[ra] = rb;
+            size[rb] += size[ra];
+        }
+    }
+    let mut out = Vec::new();
+    for c in 0..n {
+        if p.blocked.has(c) {
+            continue;
+        }
+        for e in p.cell_edges(c).iter() {
+            let (a, b) = p.edge_cells(e);
+            if a != c {
+                continue;
+            }
+            if !p.usable(e) || st.segs.has(e) || st.xs.has(e) {
+                continue;
+            }
+            if degree[a] != 1 || degree[b] != 1 || need[a] != 2 || need[b] != 2 {
+                continue;
+            }
+            let r = find(&mut parent, a);
+            if r != find(&mut parent, b) {
+                continue;
+            }
+            out.push((e, size[r]));
+        }
+    }
+    out
+}
+
+struct Pieces {
+    of: Vec<isize>,
+    order: Vec<Option<Vec<usize>>>,
+}
+
+fn drawn_pieces(p: &Puzzle, st: &LogicState) -> Pieces {
+    let n = p.n();
+    let mut nb: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for e in st.segs.iter() {
+        let (a, b) = p.edge_cells(e);
+        nb[a].push(b);
+        nb[b].push(a);
+    }
+    let mut of = vec![-1isize; n];
+    let mut order = Vec::new();
+    for start in 0..n {
+        if p.blocked.has(start) || of[start] >= 0 {
+            continue;
+        }
+        let id = order.len() as isize;
+        let mut tiles = vec![start];
+        of[start] = id;
+        let mut i = 0;
+        while i < tiles.len() {
+            let t = tiles[i];
+            for &m in &nb[t] {
+                if of[m] < 0 {
+                    of[m] = id;
+                    tiles.push(m);
+                }
+            }
+            i += 1;
+        }
+        let end = tiles.iter().copied().find(|&c| nb[c].len() <= 1);
+        let end = match end {
+            Some(e) if !tiles.iter().any(|&c| nb[c].len() > 2) => e,
+            _ => {
+                order.push(None);
+                continue;
+            }
+        };
+        let mut walk = vec![end];
+        let mut prev = usize::MAX;
+        let mut cur = end;
+        while let Some(&next) = nb[cur].iter().find(|&&m| m != prev) {
+            prev = cur;
+            cur = next;
+            walk.push(cur);
+        }
+        order.push(if walk.len() == tiles.len() { Some(walk) } else { None });
+    }
+    Pieces { of, order }
+}
+
+fn loop_dodge(p: &Puzzle, c: usize, ways: &[usize], pieces: &Pieces) -> Option<Ded> {
+    let beyond: Vec<usize> = ways.iter().map(|&e| other(p, e, c)).collect();
+    for i in 0..3 {
+        let jk: Vec<usize> = (0..3).filter(|&x| x != i).collect();
+        let (j, k) = (jk[0], jk[1]);
+        if pieces.of[beyond[j]] < 0 || pieces.of[beyond[j]] != pieces.of[beyond[k]] {
+            continue;
+        }
+        let order = &pieces.order[pieces.of[beyond[j]] as usize];
+        let mut d = Ded::new(LoopDodge, c, vec![ways[i]], vec![]);
+        d.size = Some(order.as_ref().map_or(1, |o| o.len()));
+        return Some(d);
+    }
+    None
+}
+
+fn early_finish_edges(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], open_count: usize) -> Vec<Ded> {
+    let mut out = Vec::new();
+    let ends = p.endpoint_cells();
+    if ends.len() != 2 || ends[0] == ends[1] {
+        return out;
+    }
+    let Pieces { of, order } = drawn_pieces(p, st);
+    for e in 0..p.edge_count() {
+        if !p.usable(e) || st.xs.has(e) || st.segs.has(e) || closed[e] {
+            continue;
+        }
+        let (a, b) = p.edge_cells(e);
+        if of[a] < 0 || of[b] < 0 || of[a] == of[b] {
+            continue;
+        }
+        let (Some(aa), Some(bb)) = (&order[of[a] as usize], &order[of[b] as usize]) else { continue };
+        let ends = aa.iter().chain(bb.iter()).filter(|&&c| need[c] == 1).count();
+        if ends >= 2 && aa.len() + bb.len() < open_count {
+            out.push(Ded::new(NoFinish, a, vec![], vec![e]));
+        }
+    }
+    out
+}
+
+fn open_borders(p: &Puzzle, st: &LogicState, closed: &[bool]) -> Vec<usize> {
+    (0..p.edge_count()).filter(|&e| p.usable(e) && !st.xs.has(e) && !st.segs.has(e) && !closed[e]).collect()
+}
+
+fn sealing_edges(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool]) -> Vec<Ded> {
+    let n = p.n();
+    let cells = p.open_cells();
+    let mut degree = vec![0i32; n];
+    for e in st.segs.iter() {
+        let (a, b) = p.edge_cells(e);
+        degree[a] += 1;
+        degree[b] += 1;
+    }
+    let mut usable: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for e in 0..p.edge_count() {
+        if !p.usable(e) || st.xs.has(e) {
+            continue;
+        }
+        let (a, b) = p.edge_cells(e);
+        usable[a].push(e);
+        usable[b].push(e);
+    }
+    let mut out = Vec::new();
+    let mut seen = vec![false; n];
+    let mut queue = Vec::with_capacity(n);
+    for e in open_borders(p, st, closed) {
+        let (a, b) = p.edge_cells(e);
+        let fills_a = degree[a] + 1 == need[a];
+        let fills_b = degree[b] + 1 == need[b];
+        if !fills_a && !fills_b {
+            continue;
+        }
+        let passable = |f: usize| {
+            if f == e || st.segs.has(f) {
+                return true;
+            }
+            if closed[f] {
+                return false;
+            }
+            let (x, y) = p.edge_cells(f);
+            !((fills_a && (x == a || y == a)) || (fills_b && (x == b || y == b)))
+        };
+        seen.iter_mut().for_each(|s| *s = false);
+        seen[cells[0]] = true;
+        queue.clear();
+        queue.push(cells[0]);
+        let mut i = 0;
+        while i < queue.len() {
+            let c = queue[i];
+            for &f in &usable[c] {
+                if !passable(f) {
+                    continue;
+                }
+                let m = other(p, f, c);
+                if !seen[m] {
+                    seen[m] = true;
+                    queue.push(m);
+                }
+            }
+            i += 1;
+        }
+        if queue.len() == cells.len() {
+            continue;
+        }
+        let rest: Vec<usize> = cells.iter().copied().filter(|&c| !seen[c]).collect();
+        let sealed = if rest.len() <= queue.len() { rest } else { queue.clone() };
+        let mut d = Ded::new(NoSeal, a, vec![], vec![e]);
+        d.cells = Some(sealed);
+        out.push(d);
+    }
+    out
+}
+
+fn bridges(n: usize, cells: &[usize], adj: &[Vec<usize>], p: &Puzzle, skip: Option<usize>) -> Vec<usize> {
+    let mut disc = vec![-1i64; n];
+    let mut low = vec![0i64; n];
+    let mut out = Vec::new();
+    let mut t = 0i64;
+    let mut sc: Vec<usize> = Vec::new();
+    let mut se: Vec<Option<usize>> = Vec::new();
+    let mut si: Vec<usize> = Vec::new();
+    for &s in cells {
+        if disc[s] >= 0 {
+            continue;
+        }
+        disc[s] = t;
+        low[s] = t;
+        t += 1;
+        sc.push(s);
+        se.push(None);
+        si.push(0);
+        while !sc.is_empty() {
+            let top = sc.len() - 1;
+            let v = sc[top];
+            let es = &adj[v];
+            if si[top] < es.len() {
+                let e = es[si[top]];
+                si[top] += 1;
+                if Some(e) == skip || Some(e) == se[top] {
+                    continue;
+                }
+                let w = other(p, e, v);
+                if disc[w] < 0 {
+                    disc[w] = t;
+                    low[w] = t;
+                    t += 1;
+                    sc.push(w);
+                    se.push(Some(e));
+                    si.push(0);
+                } else if disc[w] < low[v] {
+                    low[v] = disc[w];
+                }
+            } else {
+                let pe = se[top];
+                sc.pop();
+                se.pop();
+                si.pop();
+                if let Some(&u) = sc.last() {
+                    if low[v] < low[u] {
+                        low[u] = low[v];
+                    }
+                    if low[v] > disc[u] {
+                        out.push(pe.unwrap());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The matching search of logic.ts `oneExitAreas`.
+struct Matcher<'a> {
+    nbr: Vec<Vec<usize>>,
+    via: Vec<Vec<usize>>,
+    shaded: Vec<u8>,
+    partner: Vec<isize>,
+    undo: Vec<(usize, isize)>,
+    tried: Vec<u32>,
+    stamp: u32,
+    skip: isize,
+    skip2: isize,
+    skip3: isize,
+    within: Option<(&'a [u32], u32)>,
+    in_area: Vec<u32>,
+    mark: u32,
+    n: usize,
+}
+
+impl<'a> Matcher<'a> {
+    fn pair(&mut self, a: usize, b: isize) {
+        self.undo.push((a, self.partner[a]));
+        self.partner[a] = b;
+    }
+    fn augment(&mut self, t: usize, within: Option<(&[u32], u32)>) -> bool {
+        for i in 0..self.nbr[t].len() {
+            let v = self.via[t][i] as isize;
+            if v == self.skip || v == self.skip2 || v == self.skip3 {
+                continue;
+            }
+            let m = self.nbr[t][i];
+            if let Some((w, mk)) = within {
+                if w[m] != mk {
+                    continue;
+                }
+            }
+            if self.tried[m] == self.stamp {
+                continue;
+            }
+            self.tried[m] = self.stamp;
+            let pm = self.partner[m];
+            if pm < 0 || self.augment(pm as usize, within) {
+                self.pair(t, m as isize);
+                self.pair(m, t as isize);
+                return true;
+            }
+        }
+        false
+    }
+    fn rollback(&mut self, to: usize) {
+        while self.undo.len() > to {
+            let (t, old) = self.undo.pop().unwrap();
+            self.partner[t] = old;
+        }
+    }
+    fn grow(&mut self, x: usize, y: isize, e: isize, e2: isize, e3: isize, max: usize, partial: bool) -> Option<Vec<usize>> {
+        self.mark += 1;
+        let mark = self.mark;
+        self.in_area[x] = mark;
+        let mut area = vec![x];
+        let n = self.n;
+        let mut real = if x < n { 1 } else { 0 };
+        let mut i = 0;
+        while i < area.len() {
+            let t = area[i];
+            if self.shaded[t] == self.shaded[x] {
+                for j in 0..self.nbr[t].len() {
+                    let v = self.via[t][j] as isize;
+                    if v == e || v == e2 || v == e3 {
+                        continue;
+                    }
+                    let m = self.nbr[t][j];
+                    if m as isize == y {
+                        return None;
+                    }
+                    if self.in_area[m] != mark {
+                        self.in_area[m] = mark;
+                        area.push(m);
+                        if m < n {
+                            real += 1;
+                        }
+                    }
+                }
+            } else if self.partner[t] >= 0 {
+                let m = self.partner[t] as usize;
+                if self.in_area[m] != mark {
+                    self.in_area[m] = mark;
+                    area.push(m);
+                    if m < n {
+                        real += 1;
+                    }
+                }
+            } else if !partial {
+                return None;
+            }
+            if real > max {
+                return if partial { Some(area) } else { None };
+            }
+            i += 1;
+        }
+        Some(area)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn one_exit_areas(
+    p: &Puzzle,
+    cells: &[usize],
+    edges: &[usize],
+    adj: &[Vec<usize>],
+    limit: usize,
+    visit: &mut dyn FnMut(Vec<usize>) -> Option<Contra>,
+    ways: usize,
+) -> Option<Contra> {
+    let n = p.n();
+    let total = n + 2;
+    let mut shade = vec![0u8; total];
+    for c in 0..n {
+        shade[c] = ((c / p.w + c % p.w) % 2) as u8;
+    }
+    let mut nbr: Vec<Vec<usize>> = vec![Vec::new(); total];
+    let mut via: Vec<Vec<usize>> = vec![Vec::new(); total];
+    for &c in cells {
+        for &e in &adj[c] {
+            nbr[c].push(other(p, e, c));
+            via[c].push(e);
+        }
+    }
+    let mut borders: Vec<(usize, usize, usize)> = edges
+        .iter()
+        .map(|&e| {
+            let (a, b) = p.edge_cells(e);
+            (e, a, b)
+        })
+        .collect();
+    let mut made = p.edge_count();
+    let mut link = |a: usize, b: usize, nbr: &mut Vec<Vec<usize>>, via: &mut Vec<Vec<usize>>, borders: &mut Vec<(usize, usize, usize)>| {
+        nbr[a].push(b);
+        via[a].push(made);
+        nbr[b].push(a);
+        via[b].push(made);
+        borders.push((made, a, b));
+        made += 1;
+    };
+    let mut in_play = vec![false; n];
+    for &c in cells {
+        in_play[c] = true;
+    }
+    let ends: Vec<usize> = p.endpoint_cells().into_iter().filter(|&c| in_play[c]).take(2).collect();
+    if ends.len() == 1 || (ends.len() == 2 && shade[ends[0]] == shade[ends[1]]) {
+        shade[n] = 1 - shade[ends[0]];
+        for &c in &ends {
+            link(c, n, &mut nbr, &mut via, &mut borders);
+        }
+    } else if ends.len() == 2 {
+        shade[n] = 1 - shade[ends[0]];
+        shade[n + 1] = 1 - shade[ends[1]];
+        link(ends[0], n, &mut nbr, &mut via, &mut borders);
+        link(ends[1], n + 1, &mut nbr, &mut via, &mut borders);
+        link(n, n + 1, &mut nbr, &mut via, &mut borders);
+    }
+    let mut m = Matcher {
+        nbr,
+        via,
+        shaded: shade,
+        partner: vec![-1; total],
+        undo: Vec::new(),
+        tried: vec![0; total],
+        stamp: 0,
+        skip: -1,
+        skip2: -1,
+        skip3: -1,
+        within: None,
+        in_area: vec![0; total],
+        mark: 0,
+        n,
+    };
+    let _ = m.within;
+    for c in 0..total {
+        if m.shaded[c] == 0 || m.partner[c] >= 0 || m.nbr[c].is_empty() {
+            continue;
+        }
+        m.stamp += 1;
+        m.augment(c, None);
+    }
+    m.undo.clear();
+    let mut in_reach = vec![0u32; total];
+    let mut reach_mark = 0u32;
+    let mut checked: std::collections::HashSet<Vec<usize>> = std::collections::HashSet::new();
+    let mut try_area = |area: Option<Vec<usize>>, visit: &mut dyn FnMut(Vec<usize>) -> Option<Contra>| -> Option<Contra> {
+        let area = area?;
+        let mut tiles: Vec<usize> = area.into_iter().filter(|&t| t < n).collect();
+        if tiles.len() < 2 {
+            return None;
+        }
+        tiles.sort_unstable();
+        if !checked.insert(tiles.clone()) {
+            return None;
+        }
+        visit(tiles)
+    };
+    for bi in 0..borders.len() {
+        let (e, a, b) = borders[bi];
+        m.skip = e as isize;
+        if m.partner[a] == b as isize {
+            m.pair(a, -1);
+            m.pair(b, -1);
+            m.stamp += 1;
+            if !m.augment(a, None) {
+                m.stamp += 1;
+                m.augment(b, None);
+            }
+        }
+        for (x, y) in [(a, b), (b, a)] {
+            if ways == 1 {
+                if m.partner[x] < 0 {
+                    continue;
+                }
+                let g = m.grow(x, y as isize, e as isize, -1, -1, limit, false);
+                if let Some(bad) = try_area(g, visit) {
+                    return Some(bad);
+                }
+                continue;
+            }
+            let Some(reach) = m.grow(x, -1, e as isize, -1, -1, 2 * limit, true) else { continue };
+            reach_mark += 1;
+            for &t in &reach {
+                in_reach[t] = reach_mark;
+            }
+            let mut more: Vec<(usize, usize, usize)> = Vec::new();
+            for &u in &reach {
+                if m.shaded[u] != m.shaded[x] {
+                    continue;
+                }
+                for j in 0..m.nbr[u].len() {
+                    let z = m.nbr[u][j];
+                    if m.via[u][j] != e && in_reach[z] == reach_mark {
+                        more.push((u, z, m.via[u][j]));
+                    }
+                }
+            }
+            let within = Some((&in_reach[..], reach_mark));
+            let mend = |m: &mut Matcher, u: usize, z: usize| {
+                if m.partner[u] == z as isize {
+                    m.pair(u, -1);
+                    m.pair(z, -1);
+                    m.stamp += 1;
+                    if !m.augment(u, within) {
+                        m.stamp += 1;
+                        m.augment(z, within);
+                    }
+                }
+                if m.partner[x] < 0 {
+                    m.stamp += 1;
+                    m.augment(x, within);
+                }
+            };
+            for i in 0..more.len() {
+                let base = m.undo.len();
+                m.skip2 = more[i].2 as isize;
+                mend(&mut m, more[i].0, more[i].1);
+                let mut bad = None;
+                if ways == 2 {
+                    if m.partner[x] >= 0 {
+                        let s2 = m.skip2;
+                        let g = m.grow(x, y as isize, e as isize, s2, -1, limit, false);
+                        bad = try_area(g, visit);
+                    }
+                } else {
+                    for k in i + 1..more.len() {
+                        if bad.is_some() {
+                            break;
+                        }
+                        let base3 = m.undo.len();
+                        m.skip3 = more[k].2 as isize;
+                        mend(&mut m, more[k].0, more[k].1);
+                        if m.partner[x] >= 0 {
+                            let (s2, s3) = (m.skip2, m.skip3);
+                            let g = m.grow(x, y as isize, e as isize, s2, s3, limit, false);
+                            bad = try_area(g, visit);
+                        }
+                        m.skip3 = -1;
+                        m.rollback(base3);
+                    }
+                }
+                m.skip2 = -1;
+                m.rollback(base);
+                if bad.is_some() {
+                    return bad;
+                }
+            }
+        }
+        m.rollback(0);
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enabled: Rules, max_area: usize, sources: u8, focus: Option<usize>) -> Result<Vec<Ded>, Contra> {
+    let n = p.n();
+    let cells = p.open_cells();
+    if cells.len() < 2 {
+        return Ok(vec![]);
+    }
+    let mut edges = Vec::new();
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for e in 0..p.edge_count() {
+        if !p.usable(e) || st.xs.has(e) {
+            continue;
+        }
+        if !st.segs.has(e) && closed[e] {
+            continue;
+        }
+        edges.push(e);
+        let (a, b) = p.edge_cells(e);
+        adj[a].push(e);
+        adj[b].push(e);
+    }
+    let reach = |start: usize, avoid: &[usize]| -> Vec<usize> {
+        let mut seen = vec![false; n];
+        seen[start] = true;
+        let mut out = vec![start];
+        let mut i = 0;
+        while i < out.len() {
+            let c = out[i];
+            for &e in &adj[c] {
+                if avoid.contains(&e) {
+                    continue;
+                }
+                let m = other(p, e, c);
+                if seen[m] {
+                    continue;
+                }
+                seen[m] = true;
+                out.push(m);
+            }
+            i += 1;
+        }
+        out
+    };
+    let all = reach(cells[0], &[]);
+    if all.len() < cells.len() {
+        let mut in_all = vec![false; n];
+        for &c in &all {
+            in_all[c] = true;
+        }
+        let rest: Vec<usize> = cells.iter().copied().filter(|&c| !in_all[c]).collect();
+        let cut = if all.len() < rest.len() { all } else { rest };
+        return Err(Contra { cell: *cut.iter().min().unwrap(), cells: Some(cut), reason: Reason::CutOff });
+    }
+    let mut out: Vec<Ded> = Vec::new();
+    let side_of = |cut: &[usize]| -> Option<Vec<usize>> {
+        let side = reach(p.edge_cells(cut[0]).0, cut);
+        let rest = cells.len() - side.len();
+        if side.len() < 2 || rest < 2 {
+            return None;
+        }
+        if side.len() <= rest {
+            return Some(side);
+        }
+        let mut in_side = vec![false; n];
+        for &c in &side {
+            in_side[c] = true;
+        }
+        Some(cells.iter().copied().filter(|&c| !in_side[c]).collect())
+    };
+    let checker = enabled.has(Balance);
+    if checker {
+        let limit = max_area.min(cells.len() - 1).min((p.w * p.h - 1) / 2);
+        let kinds = [(1u8, limit), (2u8, limit.min(TWO_EXIT_AREA)), (4u8, limit.min(THREE_EXIT_AREA))];
+        let mut with_closed = Vec::new();
+        let mut adj_closed: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for e in 0..p.edge_count() {
+            if !p.usable(e) || st.xs.has(e) {
+                continue;
+            }
+            with_closed.push(e);
+            let (a, b) = p.edge_cells(e);
+            adj_closed[a].push(e);
+            adj_closed[b].push(e);
+        }
+        let two = with_closed.len() > edges.len();
+        let counts = |d: &Ded| match focus {
+            None => true,
+            Some(f) => d.segs.iter().any(|&e| {
+                let (a, b) = p.edge_cells(e);
+                !st.segs.has(e) && (a == f || b == f)
+            }),
+        };
+        let mut best = usize::MAX;
+        for (k, &(kind, most)) in kinds.iter().enumerate() {
+            let cost = 1usize << k;
+            let cap = most.min(if best == usize::MAX { usize::MAX } else { best / cost });
+            if sources & kind == 0 || cap < 2 {
+                continue;
+            }
+            let before = out.len();
+            for g in 0..(if two { 2 } else { 1 }) {
+                let (es, ad) = if g == 0 { (&edges, &adj) } else { (&with_closed, &adj_closed) };
+                let mut visit = |area: Vec<usize>| balance(p, st, need, &cells, &adj, max_area, area, &mut out);
+                if let Some(bad) = one_exit_areas(p, &cells, es, ad, cap, &mut visit, k + 1) {
+                    return Err(bad);
+                }
+            }
+            for d in &out[before..] {
+                if counts(d) {
+                    best = best.min(d.cells.as_ref().unwrap().len() * cost);
+                }
+            }
+        }
+    }
+    let bridges0 = bridges(n, &cells, &adj, p, None);
+    let mut is_bridge = vec![false; p.edge_count()];
+    for &g in &bridges0 {
+        is_bridge[g] = true;
+    }
+    let mut cuts: Vec<Vec<usize>> = bridges0.iter().map(|&g| vec![g]).collect();
+    let mut seen = std::collections::HashSet::new();
+    for &f in &edges {
+        if cuts.len() > MAX_CUTS {
+            break;
+        }
+        if st.segs.has(f) || is_bridge[f] {
+            continue;
+        }
+        for g in bridges(n, &cells, &adj, p, Some(f)) {
+            if is_bridge[g] {
+                continue;
+            }
+            let key = if f < g { (f, g) } else { (g, f) };
+            if !seen.insert(key) {
+                continue;
+            }
+            cuts.push(vec![f, g]);
+        }
+    }
+    for cut in &cuts {
+        let open: Vec<usize> = cut.iter().copied().filter(|&e| !st.segs.has(e)).collect();
+        if open.is_empty() {
+            continue;
+        }
+        let Some(side) = side_of(cut) else { continue };
+        let odd = side.iter().map(|&c| need[c]).sum::<i32>() % 2 == 1;
+        if enabled.has(Bottlenecks) {
+            let cell = *side.iter().min().unwrap();
+            if cut.len() == 1 && !odd {
+                return Err(Contra { cell, cells: Some(side), reason: Reason::OneBorder });
+            }
+            let mk = |segs: Vec<usize>, xs: Vec<usize>| {
+                let mut d = Ded::new(Bottlenecks, cell, segs, xs);
+                d.cells = Some(side.clone());
+                d
+            };
+            if cut.len() == 1 || !odd {
+                out.push(mk(open, vec![]));
+            } else if open.len() == 1 {
+                out.push(mk(vec![], open));
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn balance(p: &Puzzle, st: &LogicState, need: &[i32], cells: &[usize], adj: &[Vec<usize>], max_area: usize, area: Vec<usize>, out: &mut Vec<Ded>) -> Option<Contra> {
+    if area.len() < 2 || area.len() >= cells.len() || area.len() > max_area || 2 * area.len() >= p.w * p.h {
+        return None;
+    }
+    let diff: i64 = area.iter().map(|&c| if shaded(p, c) { 1 } else { -1 }).sum();
+    if diff != 0 {
+        return None;
+    }
+    let mut in_area = vec![false; p.n()];
+    for &c in &area {
+        in_area[c] = true;
+    }
+    let (mut end_s, mut end_w, mut need_sum) = (0i64, 0i64, 0i64);
+    for &c in &area {
+        need_sum += need[c] as i64;
+        if need[c] == 1 {
+            if shaded(p, c) {
+                end_s += 1
+            } else {
+                end_w += 1
+            }
+        }
+    }
+    let (mut s_drawn, mut w_drawn) = (0i64, 0i64);
+    let mut s_open = Vec::new();
+    let mut w_open = Vec::new();
+    let mut exit_tiles = 0;
+    for &t in &area {
+        let mut exits = false;
+        for &e in &adj[t] {
+            if in_area[other(p, e, t)] {
+                continue;
+            }
+            exits = true;
+            if st.segs.has(e) {
+                if shaded(p, t) {
+                    s_drawn += 1
+                } else {
+                    w_drawn += 1
+                }
+            } else if shaded(p, t) {
+                s_open.push(e)
+            } else {
+                w_open.push(e)
+            }
+        }
+        if exits {
+            exit_tiles += 1;
+        }
+    }
+    let target = end_w - end_s;
+    let min_cross = if need_sum % 2 != 0 { 1 } else { 2 };
+    let s_min_bal = s_drawn.max(w_drawn + target);
+    let s_min = s_min_bal.max(ceil_div2(min_cross + target));
+    let s_max = (s_drawn + s_open.len() as i64).min(w_drawn + w_open.len() as i64 + target);
+    if s_open.is_empty() && w_open.is_empty() {
+        return None;
+    }
+    let cell = *area.iter().min().unwrap();
+    if s_min > s_max {
+        return Some(Contra { cell, cells: Some(area), reason: Reason::Balance });
+    }
+    let w_min = s_min - target;
+    let w_max = s_max - target;
+    let mut lines = Vec::new();
+    let mut xs = Vec::new();
+    let mut doing = false;
+    if !s_open.is_empty() && s_min == s_drawn + s_open.len() as i64 {
+        lines.extend(&s_open);
+        doing = true;
+    } else if !s_open.is_empty() && s_max == s_drawn {
+        xs.extend(&s_open);
+        doing = true;
+    }
+    if !w_open.is_empty() && w_min == w_drawn + w_open.len() as i64 {
+        lines.extend(&w_open);
+        doing = true;
+    } else if !w_open.is_empty() && w_max == w_drawn {
+        xs.extend(&w_open);
+        doing = true;
+    }
+    if !doing {
+        return None;
+    }
+    let mut d = Ded::new(Balance, cell, lines, xs);
+    d.cells = Some(area);
+    d.exit_tiles = Some(exit_tiles);
+    out.push(d);
+    None
+}
+
+/// Math.ceil(x / 2) for integers.
+fn ceil_div2(x: i64) -> i64 {
+    if x >= 0 {
+        (x + 1) / 2
+    } else {
+        -((-x) / 2)
+    }
+}
+
+// ---- Area cache (areaRules is a pure function of the board, the marks and the options) ----
+
+#[derive(Hash, PartialEq, Eq)]
+struct AreaKey {
+    board: Vec<u32>,
+    enabled: u16,
+    sources: u8,
+    max_area: usize,
+    focus: Option<usize>,
+    segs: Vec<u32>,
+    xs: Vec<u32>,
+}
+
+type AreaVal = Result<Vec<Ded>, Contra>;
+
+thread_local! {
+    static AREA_CACHE: std::cell::RefCell<std::collections::HashMap<AreaKey, AreaVal>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+const AREA_CACHE_SIZE: usize = 4000;
+
+#[allow(clippy::too_many_arguments)]
+fn area_rules_cached(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enabled: Rules, max_area: usize, sources: u8, focus: Option<usize>) -> AreaVal {
+    let mut board = vec![p.w as u32, p.h as u32, u32::MAX];
+    board.extend(p.blocked.sorted().iter().map(|&x| x as u32));
+    board.push(u32::MAX);
+    board.extend(p.walls.sorted().iter().map(|&x| x as u32));
+    board.push(u32::MAX);
+    board.extend(p.endpoints.iter().map(|&x| x as u32));
+    let area_bits = enabled.0 & (Rules::of(&[Bottlenecks, Balance]).0);
+    let key = AreaKey {
+        board,
+        enabled: area_bits,
+        sources,
+        max_area,
+        focus,
+        segs: st.segs.sorted().iter().map(|&x| x as u32).collect(),
+        xs: st.xs.sorted().iter().map(|&x| x as u32).collect(),
+    };
+    if let Some(hit) = AREA_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return hit;
+    }
+    let found = area_rules(p, st, need, closed, enabled, max_area, sources, focus);
+    AREA_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= AREA_CACHE_SIZE {
+            c.clear();
+        }
+        c.insert(key, found.clone());
+    });
+    found
+}
+
+pub fn analyse(p: &Puzzle, st: &LogicState, enabled: Rules, opts: &Opts) -> Analysis {
+    let need = needs(p);
+    let open = p.open_cells();
+    let closed = closed_borders(p, st, &need);
+    let mut ds: Vec<Ded> = Vec::new();
+    let pieces = if enabled.has(LoopDodge) { Some(drawn_pieces(p, st)) } else { None };
+    let mut all_done = true;
+    for &c in &open {
+        let mut a = [0usize; 4];
+        let mut al = 0;
+        let mut drawn = 0;
+        for e in p.cell_edges(c).iter() {
+            if p.usable(e) && !st.xs.has(e) && (st.segs.has(e) || !closed[e]) {
+                a[al] = e;
+                al += 1;
+                if st.segs.has(e) {
+                    drawn += 1;
+                }
+            }
+        }
+        let a = &a[..al];
+        if drawn > need[c] {
+            return Analysis::Contra(Contra { cell: c, cells: None, reason: Reason::TooMany });
+        }
+        if (al as i32) < need[c] {
+            return Analysis::Contra(Contra { cell: c, cells: None, reason: Reason::TooFew });
+        }
+        if drawn < need[c] {
+            all_done = false;
+        }
+        if drawn < need[c] && al as i32 == need[c] {
+            let free: Vec<usize> = a.iter().copied().filter(|&e| !st.segs.has(e)).collect();
+            let rule = if drawn > 0 || need[c] == 1 {
+                Continue
+            } else if p.is_horizontal(free[0]) == p.is_horizontal(free[1]) {
+                Passages
+            } else {
+                Corners
+            };
+            if enabled.has(rule) {
+                ds.push(Ded::new(rule, c, free, vec![]));
+            }
+        }
+        if let Some(pc) = &pieces {
+            if drawn == 0 && need[c] == 2 && al == 3 {
+                if let Some(d) = loop_dodge(p, c, a, pc) {
+                    ds.push(d);
+                }
+            }
+        }
+    }
+    if all_done {
+        let check = check_solution(p, &st.segs);
+        if check.solved {
+            return Analysis::Solved;
+        }
+        let mut cells = OSet::new();
+        for e in check.loop_edges.iter() {
+            let (a, b) = p.edge_cells(e);
+            cells.insert(a);
+            cells.insert(b);
+        }
+        let cells: Vec<usize> = cells.items().to_vec();
+        return Analysis::Contra(Contra { cell: cells.first().copied().unwrap_or(open[0]), cells: if cells.is_empty() { None } else { Some(cells) }, reason: Reason::CutOffLoop });
+    }
+    if enabled.has(NoLoops) {
+        for (e, size) in early_loop_edges(p, st, &need) {
+            if size <= OBVIOUS_LOOP {
+                continue;
+            }
+            let mut d = Ded::new(NoLoops, p.edge_cells(e).0, vec![], vec![e]);
+            d.size = Some(size);
+            ds.push(d);
+        }
+    }
+    if enabled.has(NoFinish) {
+        ds.extend(early_finish_edges(p, st, &need, &closed, open.len()));
+    }
+    if enabled.has(NoSeal) {
+        ds.extend(sealing_edges(p, st, &need, &closed));
+    }
+    if enabled.has(Bottlenecks) || enabled.has(Balance) {
+        match area_rules_cached(p, st, &need, &closed, enabled, opts.balance_max_area, opts.sources, opts.focus) {
+            Err(c) => return Analysis::Contra(c),
+            Ok(found) => ds.extend(found),
+        }
+    }
+    if opts.lines_only || p.is_one_shot() {
+        let mut i = ds.len();
+        while i > 0 {
+            i -= 1;
+            if ds[i].rule != Balance {
+                continue;
+            }
+            if ds[i].segs.iter().any(|&e| !st.segs.has(e)) {
+                ds[i].xs.clear();
+            } else {
+                ds.remove(i);
+            }
+        }
+    }
+    if ds.is_empty() {
+        if let Some(c) = board_parity(p) {
+            return Analysis::Contra(c);
+        }
+    }
+    if enabled.has(Trial) && p.is_one_shot() && open.len() <= TRIAL_MAX_TILES {
+        if let Some(f) = opts.focus {
+            let at_focus = |d: &Ded| {
+                d.segs.iter().any(|&e| {
+                    let (a, b) = p.edge_cells(e);
+                    !st.segs.has(e) && (a == f || b == f)
+                })
+            };
+            if !ds.iter().any(at_focus) && breaks(p, st).is_none() {
+                if let Some(d) = trial_deduction(p, st, &closed, Some(f)) {
+                    ds.push(d);
+                }
+            }
+        }
+    }
+    Analysis::Open(ds)
+}
+
+// ---- One-step trial ----
+
+struct Break {
+    cells: Vec<usize>,
+}
+
+fn joined_tiles(p: &Puzzle, segs: &OSet, tip: usize) -> OSet {
+    let mut joined = OSet::with_capacity(p.n());
+    joined.insert(tip);
+    loop {
+        let mut grew = false;
+        for e in segs.iter() {
+            let (x, y) = p.edge_cells(e);
+            if joined.has(x) == joined.has(y) {
+                continue;
+            }
+            joined.insert(x);
+            joined.insert(y);
+            grew = true;
+        }
+        if !grew {
+            return joined;
+        }
+    }
+}
+
+fn branch_tile(p: &Puzzle, segs: &OSet, tip: usize) -> Option<usize> {
+    let need = needs(p);
+    let mut degree = vec![0i32; p.n()];
+    for e in segs.iter() {
+        let (a, b) = p.edge_cells(e);
+        degree[a] += 1;
+        degree[b] += 1;
+    }
+    joined_tiles(p, segs, tip).iter().find(|&c| degree[c] > need[c])
+}
+
+fn early_loop(p: &Puzzle, st: &LogicState) -> Option<Vec<usize>> {
+    let n = p.n();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    for e in st.segs.iter() {
+        let (a, b) = p.edge_cells(e);
+        let ra = find(&mut parent, a);
+        let rb = find(&mut parent, b);
+        if ra != rb {
+            parent[ra] = rb;
+            continue;
+        }
+        return Some((0..n).filter(|&c| !p.blocked.has(c) && find(&mut parent, c) == ra).collect());
+    }
+    None
+}
+
+fn early_finish(p: &Puzzle, st: &LogicState) -> Option<Vec<usize>> {
+    let ends = p.endpoint_cells();
+    if ends.len() < 2 {
+        return None;
+    }
+    let (s, t) = (ends[0], ends[1]);
+    let mut on = OSet::with_capacity(p.n());
+    on.insert(s);
+    loop {
+        let mut grew = false;
+        for e in st.segs.iter() {
+            let (a, b) = p.edge_cells(e);
+            if on.has(a) == on.has(b) {
+                continue;
+            }
+            on.insert(a);
+            on.insert(b);
+            grew = true;
+        }
+        if !grew {
+            break;
+        }
+    }
+    if on.has(t) && on.len() < p.n() - p.blocked.len() {
+        Some(on.items().to_vec())
+    } else {
+        None
+    }
+}
+
+fn sealed_area(p: &Puzzle, st: &LogicState) -> Option<Vec<usize>> {
+    let ends = p.endpoint_cells();
+    if ends.len() < 2 {
+        return None;
+    }
+    let need = needs(p);
+    let cells = p.open_cells();
+    let n = p.n();
+    let mut degree = vec![0i32; n];
+    for e in st.segs.iter() {
+        let (a, b) = p.edge_cells(e);
+        degree[a] += 1;
+        degree[b] += 1;
+    }
+    let mut ways: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for e in 0..p.edge_count() {
+        if !p.usable(e) || st.xs.has(e) {
+            continue;
+        }
+        let (a, b) = p.edge_cells(e);
+        if !st.segs.has(e) && (degree[a] >= need[a] || degree[b] >= need[b]) {
+            continue;
+        }
+        ways[a].push(e);
+        ways[b].push(e);
+    }
+    let spread = |from: usize, within: &dyn Fn(usize) -> bool| -> Vec<usize> {
+        let mut seen = vec![false; n];
+        seen[from] = true;
+        let mut queue = vec![from];
+        let mut i = 0;
+        while i < queue.len() {
+            let c = queue[i];
+            for &e in &ways[c] {
+                let m = other(p, e, c);
+                if seen[m] || !within(m) {
+                    continue;
+                }
+                seen[m] = true;
+                queue.push(m);
+            }
+            i += 1;
+        }
+        queue
+    };
+    let all = spread(cells[0], &|_| true);
+    if all.len() < cells.len() {
+        let mut in_all = vec![false; n];
+        for &c in &all {
+            in_all[c] = true;
+        }
+        let rest: Vec<usize> = cells.iter().copied().filter(|&c| !in_all[c]).collect();
+        return Some(if all.len() < rest.len() { all } else { rest });
+    }
+    let is_end = |c: usize| ends.contains(&c);
+    let mut order = vec![-1i64; n];
+    let mut low = vec![0i64; n];
+    let mut ends_under = vec![0i64; n];
+    let mut under: Vec<Vec<usize>> = vec![Vec::new(); n];
+    struct Fr {
+        c: usize,
+        via: Option<usize>,
+        i: usize,
+    }
+    let mut stack = vec![Fr { c: cells[0], via: None, i: 0 }];
+    let mut time = 0i64;
+    order[cells[0]] = time;
+    low[cells[0]] = time;
+    time += 1;
+    ends_under[cells[0]] = is_end(cells[0]) as i64;
+    while let Some(top) = stack.last_mut() {
+        let tc = top.c;
+        if top.i < ways[tc].len() {
+            let e = ways[tc][top.i];
+            top.i += 1;
+            if Some(e) == top.via {
+                continue;
+            }
+            let m = other(p, e, tc);
+            if order[m] >= 0 {
+                low[tc] = low[tc].min(order[m]);
+                continue;
+            }
+            order[m] = time;
+            low[m] = time;
+            time += 1;
+            ends_under[m] = is_end(m) as i64;
+            stack.push(Fr { c: m, via: Some(e), i: 0 });
+            continue;
+        }
+        stack.pop();
+        let Some(up) = stack.last() else { break };
+        let uc = up.c;
+        low[uc] = low[uc].min(low[tc]);
+        ends_under[uc] += ends_under[tc];
+        under[uc].push(tc);
+        if low[tc] > order[uc] && ends_under[tc] != 1 {
+            let mut side = Vec::new();
+            let mut todo = vec![tc];
+            while let Some(c) = todo.pop() {
+                side.push(c);
+                todo.extend(&under[c]);
+            }
+            if ends_under[tc] == 0 {
+                return Some(side);
+            }
+            let mut in_side = vec![false; n];
+            for &c in &side {
+                in_side[c] = true;
+            }
+            return Some(cells.iter().copied().filter(|&c| !in_side[c]).collect());
+        }
+    }
+    let mut done = vec![false; n];
+    for &c in &cells {
+        if degree[c] != 0 || done[c] {
+            continue;
+        }
+        let area = spread(c, &|m| degree[m] == 0);
+        for &m in &area {
+            done[m] = true;
+        }
+        if area.len() == cells.len() {
+            continue;
+        }
+        let mut in_area = vec![false; n];
+        for &m in &area {
+            in_area[m] = true;
+        }
+        let ends_in = area.iter().filter(|&&m| is_end(m)).count();
+        let wanted = if ends_in == 1 { 1 } else { 2 };
+        let mut into: Vec<(usize, i32)> = Vec::new();
+        for &m in &area {
+            for &e in &ways[m] {
+                let t = other(p, e, m);
+                if in_area[t] {
+                    continue;
+                }
+                match into.iter_mut().find(|x| x.0 == t) {
+                    Some(x) => x.1 += 1,
+                    None => into.push((t, 1)),
+                }
+            }
+        }
+        let out: i32 = into.iter().map(|&(t, k)| k.min(need[t] - degree[t])).sum();
+        if out < wanted {
+            return Some(area);
+        }
+    }
+    None
+}
+
+fn clashing_border(st: &LogicState, ds: &[Ded]) -> Option<usize> {
+    let in_xs = |e: usize| st.xs.has(e) || ds.iter().any(|d| d.xs.contains(&e));
+    ds.iter().flat_map(|d| d.segs.iter().copied()).find(|&e| in_xs(e))
+}
+
+fn quick_run(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Option<usize>) -> (LogicState, Option<Break>) {
+    let mut st = start.clone();
+    let trial_set = Rules::of(&TRIAL_RULES);
+    let def = Opts::default();
+    for i in 0..max_rounds {
+        if let Some(t) = tip {
+            if let Some(fork) = branch_tile(p, &st.segs, t) {
+                return (st, Some(Break { cells: vec![fork] }));
+            }
+        }
+        if let Some(cells) = early_loop(p, &st) {
+            return (st, Some(Break { cells }));
+        }
+        if let Some(cells) = early_finish(p, &st) {
+            return (st, Some(Break { cells }));
+        }
+        if let Some(cells) = sealed_area(p, &st) {
+            return (st, Some(Break { cells }));
+        }
+        let mut an = analyse(p, &st, trial_set, &def);
+        let on = tip.map(|t| joined_tiles(p, &st.segs, t));
+        let beside = |e: usize| match &on {
+            Some(on) => {
+                let (a, b) = p.edge_cells(e);
+                on.has(a) || on.has(b)
+            }
+            None => false,
+        };
+        let fresh = |d: &Ded, st: &LogicState| -> Vec<usize> { d.segs.iter().copied().filter(|&e| !st.segs.has(e)).chain(d.xs.iter().copied().filter(|&e| !st.xs.has(e))).collect() };
+        if on.is_some() {
+            if let Analysis::Open(ds) = &mut an {
+                let at_path: Vec<Ded> = ds.iter().filter(|d| fresh(d, &st).into_iter().any(beside)).cloned().collect();
+                if !at_path.is_empty() {
+                    *ds = at_path;
+                }
+            }
+        }
+        let step = step_from(p, &st, &an);
+        if let Some(c) = step.contra {
+            let clash = match &an {
+                Analysis::Open(ds) if c.reason == Reason::Disagree => clashing_border(&st, ds),
+                _ => None,
+            };
+            if let Some(e) = clash {
+                let (a, b) = p.edge_cells(e);
+                return (st, Some(Break { cells: vec![a, b] }));
+            }
+            let _ = i;
+            let cells = c.cells.unwrap_or_else(|| vec![c.cell]);
+            return (st, Some(Break { cells }));
+        }
+        let Analysis::Open(ds) = &an else { break };
+        if step.solved || (step.segs.is_empty() && step.xs.is_empty()) {
+            break;
+        }
+        let cands: Vec<&Ded> = ds.iter().filter(|x| !fresh(x, &st).is_empty()).collect();
+        let d = cands[simplest(&cands, &HINT_ORDER).unwrap()];
+        let lines: Vec<usize> = d.segs.iter().copied().filter(|&e| !st.segs.has(e)).collect();
+        let xs: Vec<usize> = d.xs.iter().copied().filter(|&e| !st.xs.has(e)).collect();
+        let mark = lines.iter().copied().find(|&e| beside(e)).or(lines.first().copied()).or(xs.iter().copied().find(|&e| beside(e))).or(xs.first().copied()).unwrap();
+        if lines.contains(&mark) {
+            st.segs.insert(mark);
+        } else {
+            st.xs.insert(mark);
+        }
+    }
+    (st, None)
+}
+
+fn breaks(p: &Puzzle, st: &LogicState) -> Option<Break> {
+    quick_run(p, st, 2 * p.edge_count() + 1, None).1
+}
+
+fn stroke_breaks(p: &Puzzle, start: &LogicState, head: usize) -> Option<Break> {
+    let mut st = start.clone();
+    loop {
+        let (run_state, run_broke) = quick_run(p, &st, 2 * p.edge_count() + 1, Some(head));
+        let mut joined = vec![false; p.n()];
+        joined[head] = true;
+        let mut kept = st.segs.clone();
+        for e in kept.iter() {
+            let (a, b) = p.edge_cells(e);
+            joined[a] = true;
+            joined[b] = true;
+        }
+        loop {
+            let mut grew = false;
+            for e in run_state.segs.iter() {
+                if kept.has(e) {
+                    continue;
+                }
+                let (x, y) = p.edge_cells(e);
+                if !joined[x] && !joined[y] {
+                    continue;
+                }
+                kept.insert(e);
+                joined[x] = true;
+                joined[y] = true;
+                grew = true;
+            }
+            if !grew {
+                break;
+            }
+        }
+        let kept_len = kept.len();
+        let next = LogicState { segs: kept, xs: start.xs.clone() };
+        let at_path = run_broke.filter(|b| b.cells.iter().any(|&c| joined[c]));
+        let broke = at_path.or_else(|| quick_run(p, &next, 1, Some(head)).1);
+        if broke.is_some() {
+            return broke;
+        }
+        if kept_len == st.segs.len() {
+            return None;
+        }
+        st = next;
+    }
+}
+
+fn trial_deduction(p: &Puzzle, st: &LogicState, closed: &[bool], focus: Option<usize>) -> Option<Ded> {
+    let mut borders = open_borders(p, st, closed);
+    if let Some(f) = focus {
+        borders.retain(|&e| {
+            let (a, b) = p.edge_cells(e);
+            a == f || b == f
+        });
+    }
+    let order: Vec<(usize, bool)> = match focus {
+        None => borders.iter().flat_map(|&e| [(e, true), (e, false)]).collect(),
+        Some(_) => borders.iter().map(|&e| (e, true)).chain(borders.iter().map(|&e| (e, false))).collect(),
+    };
+    let test = |s: &LogicState, e: usize, line: bool| -> Option<Break> {
+        match focus {
+            None => breaks(p, s),
+            Some(f) => {
+                let tip = if line { other(p, e, f) } else { f };
+                stroke_breaks(p, s, tip)
+            }
+        }
+    };
+    for (e, line) in order {
+        let a = p.edge_cells(e).0;
+        let mut s = st.clone();
+        if line {
+            s.segs.insert(e);
+        } else {
+            s.xs.insert(e);
+        }
+        if let Some(b) = test(&s, e, line) {
+            let mut d = if line { Ded::new(Trial, a, vec![], vec![e]) } else { Ded::new(Trial, a, vec![e], vec![]) };
+            d.cells = Some(b.cells);
+            return Some(d);
+        }
+    }
+    None
+}
+
+// ---- Steps and runs ----
+
+pub struct Step {
+    pub segs: Vec<usize>,
+    pub xs: Vec<usize>,
+    pub contra: Option<Contra>,
+    pub solved: bool,
+}
+
+fn step_from(p: &Puzzle, st: &LogicState, an: &Analysis) -> Step {
+    let mut r = Step { segs: vec![], xs: vec![], contra: None, solved: false };
+    let ds = match an {
+        Analysis::Contra(c) => {
+            r.contra = Some(c.clone());
+            return r;
+        }
+        Analysis::Solved => {
+            r.solved = true;
+            return r;
+        }
+        Analysis::Open(ds) => ds,
+    };
+    let mut add_seg = OSet::new();
+    let mut add_x = OSet::new();
+    for d in ds {
+        for &e in &d.segs {
+            add_seg.insert(e);
+        }
+        for &e in &d.xs {
+            add_x.insert(e);
+        }
+    }
+    for e in add_seg.iter() {
+        if add_x.has(e) || st.xs.has(e) {
+            r.contra = Some(Contra { cell: p.edge_cells(e).0, cells: None, reason: Reason::Disagree });
+            return r;
+        }
+        if st.segs.has(e) {
+            continue;
+        }
+        r.segs.push(e);
+    }
+    for e in add_x.iter() {
+        if st.xs.has(e) || st.segs.has(e) {
+            continue;
+        }
+        r.xs.push(e);
+    }
+    r
+}
+
+pub fn deductions(p: &Puzzle, st: &LogicState, rules: Rules, opts: &Opts) -> Vec<Ded> {
+    match analyse(p, st, rules, opts) {
+        Analysis::Open(ds) => ds,
+        _ => vec![],
+    }
+}
+
+pub fn logic_step(p: &Puzzle, st: &LogicState, rules: Rules, opts: &Opts) -> Step {
+    step_from(p, st, &analyse(p, st, rules, opts))
+}
+
+pub fn fast_step(p: &Puzzle, st: &LogicState, rules: &[Rule], opts: &Opts) -> Step {
+    let chosen = Rules::of(rules);
+    let tiers: [&[Rule]; 4] = [&[Continue, Corners, Passages, NoLoops, NoFinish, LoopDodge], &[NoSeal], &[Bottlenecks, Balance], &[Trial]];
+    let mut last = Step { segs: vec![], xs: vec![], contra: None, solved: false };
+    for tier in tiers {
+        let use_: Vec<Rule> = tier.iter().copied().filter(|&r| chosen.has(r)).collect();
+        if use_.is_empty() {
+            continue;
+        }
+        last = logic_step(p, st, Rules::of(&use_), opts);
+        if last.contra.is_some() || last.solved || !last.segs.is_empty() || !last.xs.is_empty() {
+            return last;
+        }
+    }
+    last
+}
+
+pub fn apply(st: &LogicState, segs: &[usize], xs: &[usize]) -> LogicState {
+    let mut s = st.clone();
+    for &e in segs {
+        s.segs.insert(e);
+    }
+    for &e in xs {
+        s.xs.insert(e);
+    }
+    s
+}
+
+pub struct LogicRun {
+    pub state: LogicState,
+    pub solved: bool,
+    pub contra: Option<Contra>,
+}
+
+pub fn run_logic(p: &Puzzle, rules: &[Rule], start: &LogicState, opts: &Opts) -> LogicRun {
+    let mut st = start.clone();
+    let limit = p.edge_count() + 1;
+    for _ in 0..limit {
+        let step = fast_step(p, &st, rules, opts);
+        if step.contra.is_some() {
+            return LogicRun { state: st, solved: false, contra: step.contra };
+        }
+        if step.solved {
+            return LogicRun { state: st, solved: true, contra: None };
+        }
+        if step.segs.is_empty() && step.xs.is_empty() {
+            return LogicRun { state: st, solved: false, contra: None };
+        }
+        st = apply(&st, &step.segs, &step.xs);
+    }
+    LogicRun { state: st, solved: false, contra: None }
+}
+
+/// Index (into `ds`) of the deduction a hint would show.
+pub fn simplest(ds: &[&Ded], order: &[Rule]) -> Option<usize> {
+    for &rule in order {
+        let mut idx: Vec<usize> = (0..ds.len()).filter(|&i| ds[i].rule == rule).collect();
+        if idx.is_empty() {
+            continue;
+        }
+        idx.sort_by(|&a, &b| {
+            let (x, y) = (ds[a], ds[b]);
+            x.size_key()
+                .cmp(&y.size_key())
+                .then(x.exit_tiles.unwrap_or(0).cmp(&y.exit_tiles.unwrap_or(0)))
+                .then((x.segs.len() + x.xs.len()).cmp(&(y.segs.len() + y.xs.len())))
+                .then(x.cell.cmp(&y.cell))
+        });
+        let d = ds[idx[0]];
+        if rule == Balance && !d.xs.is_empty() {
+            if let Some(&l) = idx.iter().find(|&&i| ds[i].xs.is_empty() && !ds[i].segs.is_empty() && ds[i].size_key() <= d.size_key() + 2) {
+                return Some(l);
+            }
+        }
+        return Some(idx[0]);
+    }
+    None
+}
+
+pub fn small_balance(d: &Ded) -> bool {
+    d.rule == Balance && d.cells.as_ref().map_or(0, |c| c.len()) <= 7 && d.segs.len() <= 1
+}
+
+pub enum Hint {
+    Deduction(Ded),
+    Mistake(Contra),
+    Solved,
+    None,
+}
+
+pub fn find_hint(p: &Puzzle, st: &LogicState, rules: &[Rule], opts: &Opts) -> Hint {
+    let allowed = Rules::of(rules);
+    let order: Vec<Rule> = HINT_ORDER_ALL.iter().copied().filter(|&r| allowed.has(r)).collect();
+    match analyse(p, st, Rules::of(&order), opts) {
+        Analysis::Contra(c) => Hint::Mistake(c),
+        Analysis::Solved => Hint::Solved,
+        Analysis::Open(ds) => {
+            let refs: Vec<&Ded> = ds.iter().collect();
+            match simplest(&refs, &order) {
+                Some(i) => Hint::Deduction(ds[i].clone()),
+                None => Hint::None,
+            }
+        }
+    }
+}
+
+/// A one-shot's stroke from the entrance: its tiles in order and its lines.
+pub fn stroke_from(p: &Puzzle, segs: &OSet) -> (Vec<usize>, OSet) {
+    let mut cur = p.port_cell(p.endpoints[0]);
+    let mut tiles = vec![cur];
+    let mut on = vec![false; p.n()];
+    on[cur] = true;
+    let mut lines = OSet::new();
+    loop {
+        let e = p.cell_edges(cur).iter().find(|&x| segs.has(x) && !lines.has(x) && !on[other(p, x, cur)]);
+        let Some(e) = e else { return (tiles, lines) };
+        cur = other(p, e, cur);
+        tiles.push(cur);
+        on[cur] = true;
+        lines.insert(e);
+    }
+}
+
+pub fn find_stroke_hint(p: &Puzzle, stroke: &OSet, head: usize, opts: &Opts, rules: &[Rule], xs: &OSet) -> Hint {
+    let base = LogicState { segs: stroke.clone(), xs: xs.clone() };
+    let opts = Opts { focus: Some(head), ..opts.clone() };
+    let allowed = Rules::of(rules);
+    let order: Vec<Rule> = STROKE_HINT_ORDER.iter().copied().filter(|&r| allowed.has(r)).collect();
+    let all = match analyse(p, &base, Rules::of(&order), &opts) {
+        Analysis::Contra(c) => return Hint::Mistake(c),
+        Analysis::Solved => return Hint::Solved,
+        Analysis::Open(ds) => ds,
+    };
+    let touches_head = |e: usize| {
+        let (a, b) = p.edge_cells(e);
+        a == head || b == head
+    };
+    let next = |d: &Ded| d.segs.iter().copied().find(|&e| !stroke.has(e) && touches_head(e));
+    let at_head = p.cell_edges(head);
+    let mut stages: Vec<(Rules, bool)> = Vec::new();
+    for k in 1..=order.len() {
+        if order[k - 1] == Trial && allowed.has(Balance) {
+            stages.push((Rules::of(&order[..k - 1]).with(Balance), true));
+        }
+        stages.push((Rules::of(&order[..k]), false));
+    }
+    let mut found: Option<Ded> = None;
+    let mut crossed: Vec<Vec<Ded>> = Vec::new();
+    let mut all = Some(all);
+    let nst = stages.len();
+    for (k, &(use_, small)) in stages.iter().enumerate() {
+        if found.is_some() {
+            break;
+        }
+        let ok = |x: &Ded| !small || x.rule != Balance || small_balance(x);
+        let mut state = base.clone();
+        crossed = Vec::new();
+        for round in 0..=p.edge_count() {
+            let an_ds = if round == 0 && k == nst - 1 {
+                all.take().unwrap()
+            } else {
+                match analyse(p, &state, use_, &opts) {
+                    Analysis::Open(ds) => ds,
+                    _ => break,
+                }
+            };
+            let ds: Vec<&Ded> = an_ds.iter().filter(|x| ok(x)).collect();
+            let with_next: Vec<&Ded> = ds.iter().copied().filter(|x| next(x).is_some()).collect();
+            if let Some(i) = simplest(&with_next, &order) {
+                found = Some(with_next[i].clone());
+                break;
+            }
+            let fresh: Vec<Ded> = ds
+                .iter()
+                .map(|x| {
+                    let mut y = (*x).clone();
+                    y.xs.retain(|&e| at_head.contains(e));
+                    y
+                })
+                .filter(|y| y.xs.iter().any(|&e| !state.xs.has(e)))
+                .collect();
+            if fresh.is_empty() {
+                break;
+            }
+            for y in &fresh {
+                for &e in &y.xs {
+                    state.xs.insert(e);
+                }
+            }
+            crossed.push(fresh);
+        }
+    }
+    let Some(d) = found else { return Hint::None };
+    if !crossed.is_empty() {
+        let mut round_of: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        for (i, ds) in crossed.iter().enumerate() {
+            for x in ds {
+                for &e in &x.xs {
+                    round_of.entry(e).or_insert(i);
+                }
+            }
+        }
+        let touching = |x: &Ded, is_d: bool| -> Vec<usize> {
+            let mut cs: Vec<usize> = x.cells.clone().unwrap_or_else(|| vec![x.cell]);
+            cs.push(if is_d { head } else { x.cell });
+            cs.iter().flat_map(|&c| p.cell_edges(c).as_slice().to_vec()).collect()
+        };
+        let mut used: Vec<(usize, usize)> = Vec::new();
+        let mut todo = touching(&d, true);
+        let mut seen = std::collections::HashSet::new();
+        while let Some(e) = todo.pop() {
+            if seen.contains(&e) || !round_of.contains_key(&e) {
+                continue;
+            }
+            seen.insert(e);
+            let r = round_of[&e];
+            let cands: Vec<usize> = (0..crossed[r].len()).filter(|&i| crossed[r][i].xs.contains(&e)).collect();
+            let refs: Vec<&Ded> = cands.iter().map(|&i| &crossed[r][i]).collect();
+            let by = cands[simplest(&refs, &order).unwrap()];
+            if used.contains(&(r, by)) {
+                continue;
+            }
+            used.push((r, by));
+            let byd = &crossed[r][by];
+            for f in touching(byd, false) {
+                if !byd.xs.contains(&f) {
+                    todo.push(f);
+                }
+            }
+        }
+        let c0: Vec<usize> = (0..crossed[0].len()).filter(|&i| used.contains(&(0, i))).collect();
+        let refs: Vec<&Ded> = c0.iter().map(|&i| &crossed[0][i]).collect();
+        let first = match simplest(&refs, &order) {
+            Some(i) => crossed[0][c0[i]].clone(),
+            None => {
+                let refs: Vec<&Ded> = crossed[0].iter().collect();
+                crossed[0][simplest(&refs, &order).unwrap()].clone()
+            }
+        };
+        let mut h = first;
+        h.segs = vec![];
+        h.xs.retain(|&e| !xs.has(e));
+        return Hint::Deduction(h);
+    }
+    let mut chain = vec![next(&d).unwrap()];
+    let mut tip = other(p, chain[0], head);
+    loop {
+        let e = d.segs.iter().copied().find(|&x| {
+            let (a, b) = p.edge_cells(x);
+            !stroke.has(x) && !chain.contains(&x) && (a == tip || b == tip)
+        });
+        let Some(e) = e else { break };
+        chain.push(e);
+        tip = other(p, e, tip);
+    }
+    let mut h = d;
+    h.segs = chain;
+    h.xs = vec![];
+    Hint::Deduction(h)
+}
+
+pub fn run_stroke(p: &Puzzle, rules: &[Rule], start: &LogicState, opts: &Opts) -> LogicRun {
+    let (mut tiles, mut lines) = stroke_from(p, &start.segs);
+    let mut xs = start.xs.clone();
+    for _ in 0..=2 * p.edge_count() {
+        let h = find_stroke_hint(p, &lines, *tiles.last().unwrap(), opts, rules, &xs);
+        let state = || LogicState { segs: lines.clone(), xs: xs.clone() };
+        match h {
+            Hint::Solved => return LogicRun { state: state(), solved: true, contra: None },
+            Hint::Mistake(c) => return LogicRun { state: state(), solved: false, contra: Some(c) },
+            Hint::None => return LogicRun { state: state(), solved: false, contra: None },
+            Hint::Deduction(d) => {
+                for &e in &d.xs {
+                    xs.insert(e);
+                }
+                let mut all = lines.clone();
+                for &e in &d.segs {
+                    all.insert(e);
+                }
+                (tiles, lines) = stroke_from(p, &all);
+            }
+        }
+    }
+    LogicRun { state: LogicState { segs: lines, xs: OSet::new() }, solved: false, contra: None }
+}
+
+#[derive(Clone, Debug)]
+pub struct HintStep {
+    pub rule: Rule,
+    pub area: Option<usize>,
+}
+
+pub struct Journey {
+    pub steps: Vec<HintStep>,
+    pub solved: bool,
+}
+
+fn step_of(d: &Ded) -> HintStep {
+    let area_rule = d.rule == Balance || d.rule == Bottlenecks;
+    HintStep { rule: d.rule, area: if area_rule { d.cells.as_ref().map(|c| c.len()) } else { None } }
+}
+
+fn easy_of(rules: Option<&[Rule]>) -> Vec<Rule> {
+    rules.unwrap_or(&ALL_RULES).iter().copied().filter(|r| !ADVANCED_RULES.contains(r)).collect()
+}
+
+pub fn hint_journey(p: &Puzzle, opts: &Opts, rules: Option<&[Rule]>) -> Journey {
+    let easy = easy_of(rules);
+    let hint_rules: Vec<Rule> = rules.map(|r| r.to_vec()).unwrap_or(HINT_ORDER.to_vec());
+    let mut steps = Vec::new();
+    let mut st = LogicState::default();
+    for _ in 0..=p.edge_count() {
+        let run = run_logic(p, &easy, &st, opts);
+        st = run.state;
+        if run.solved {
+            return Journey { steps, solved: true };
+        }
+        if run.contra.is_some() {
+            return Journey { steps, solved: false };
+        }
+        match find_hint(p, &st, &hint_rules, opts) {
+            Hint::Solved => return Journey { steps, solved: true },
+            Hint::Deduction(d) => {
+                steps.push(step_of(&d));
+                st = apply(&st, &d.segs, &d.xs);
+            }
+            _ => return Journey { steps, solved: false },
+        }
+    }
+    Journey { steps, solved: false }
+}
+
+pub fn stroke_journey(p: &Puzzle, opts: &Opts, rules: Option<&[Rule]>) -> Journey {
+    let easy = easy_of(rules);
+    let hint_rules: Vec<Rule> = rules.map(|r| r.to_vec()).unwrap_or(STROKE_HINT_ORDER.to_vec());
+    let mut steps = Vec::new();
+    let mut st = LogicState::default();
+    for _ in 0..=2 * p.edge_count() {
+        let run = run_stroke(p, &easy, &st, opts);
+        st = run.state;
+        if run.solved {
+            return Journey { steps, solved: true };
+        }
+        if run.contra.is_some() {
+            return Journey { steps, solved: false };
+        }
+        let (tiles, lines) = stroke_from(p, &st.segs);
+        match find_stroke_hint(p, &lines, *tiles.last().unwrap(), opts, &hint_rules, &st.xs) {
+            Hint::Solved => return Journey { steps, solved: true },
+            Hint::Deduction(d) => {
+                steps.push(step_of(&d));
+                let mut segs = lines;
+                for &e in &d.segs {
+                    segs.insert(e);
+                }
+                let mut xs = st.xs.clone();
+                for &e in &d.xs {
+                    xs.insert(e);
+                }
+                st = LogicState { segs, xs };
+            }
+            _ => return Journey { steps, solved: false },
+        }
+    }
+    Journey { steps, solved: false }
+}
+
+/// A one-shot's journey if it is one, else the classic one.
+pub fn journey(p: &Puzzle) -> Journey {
+    if p.is_one_shot() {
+        stroke_journey(p, &Opts::default(), None)
+    } else {
+        hint_journey(p, &Opts::default(), None)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Metrics {
+    pub tightest: f64,
+    pub effort: f64,
+    pub hard_rounds: usize,
+    pub stuck: bool,
+}
+
+fn move_places(ds: &[Ded], st: &LogicState) -> usize {
+    let mut parent: Vec<usize> = (0..ds.len()).collect();
+    fn find(parent: &mut [usize], i: usize) -> usize {
+        if parent[i] == i {
+            return i;
+        }
+        let r = find(parent, parent[i]);
+        parent[i] = r;
+        r
+    }
+    let mut by_edge: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut fresh = OSet::new();
+    for (i, d) in ds.iter().enumerate() {
+        for &e in d.segs.iter().chain(d.xs.iter()) {
+            if st.segs.has(e) || st.xs.has(e) {
+                continue;
+            }
+            fresh.insert(i);
+            match by_edge.get(&e) {
+                None => {
+                    by_edge.insert(e, i);
+                }
+                Some(&j) => {
+                    let ri = find(&mut parent, i);
+                    let rj = find(&mut parent, j);
+                    parent[ri] = rj;
+                }
+            }
+        }
+    }
+    let mut roots = OSet::new();
+    for i in fresh.iter() {
+        roots.insert(find(&mut parent, i));
+    }
+    roots.len()
+}
+
+pub fn search_metrics(p: &Puzzle, opts: &Opts) -> Metrics {
+    let easy = Rules::of(&EASY_RULES);
+    let all = Rules::of(&ALL_RULES);
+    let need = needs(p);
+    let mut out = Metrics::default();
+    let mut st = LogicState::default();
+    for _ in 0..=p.edge_count() {
+        let mut an = analyse(p, &st, easy, opts);
+        let mut hard = false;
+        if matches!(&an, Analysis::Open(ds) if ds.is_empty()) {
+            an = analyse(p, &st, all, opts);
+            hard = true;
+        }
+        let ds = match an {
+            Analysis::Solved => return out,
+            Analysis::Contra(_) => {
+                out.stuck = true;
+                return out;
+            }
+            Analysis::Open(ds) => ds,
+        };
+        if ds.is_empty() {
+            out.stuck = true;
+            return out;
+        }
+        if hard {
+            out.hard_rounds += 1;
+        }
+        let places = move_places(&ds, &st);
+        let closed = closed_borders(p, &st, &need);
+        let undecided = (0..p.edge_count()).filter(|&e| p.usable(e) && !st.segs.has(e) && !st.xs.has(e) && !closed[e]).count();
+        let score = undecided as f64 / places.max(1) as f64;
+        out.tightest = out.tightest.max(score);
+        out.effort += score;
+        let step = if hard {
+            let refs: Vec<&Ded> = ds.iter().collect();
+            let pick = simplest(&refs, &HINT_ORDER).map(|i| ds[i].clone());
+            match pick {
+                Some(d) => step_from(p, &st, &Analysis::Open(vec![d])),
+                None => step_from(p, &st, &Analysis::Open(ds)),
+            }
+        } else {
+            step_from(p, &st, &Analysis::Open(ds))
+        };
+        if step.contra.is_some() || (step.segs.is_empty() && step.xs.is_empty()) {
+            out.stuck = true;
+            return out;
+        }
+        st = apply(&st, &step.segs, &step.xs);
+    }
+    out.stuck = true;
+    out
+}
