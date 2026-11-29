@@ -1,7 +1,7 @@
 //! The deduction rules, hints and journeys, as src/logic.ts. Orders (of deductions, of sets)
 //! follow the TS exactly, since hints and ratings pick the first of equals.
 
-use crate::model::{OSet, Puzzle};
+use crate::model::{FxMap, FxSet, OSet, Puzzle};
 use crate::rules::check_solution;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -448,62 +448,80 @@ fn sealing_edges(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool]) -> 
     out
 }
 
-fn bridges(n: usize, cells: &[usize], adj: &[Vec<usize>], p: &Puzzle, skip: Option<usize>) -> Vec<usize> {
-    let mut disc = vec![-1i64; n];
-    let mut low = vec![0i64; n];
-    let mut out = Vec::new();
-    let mut t = 0i64;
-    let mut sc: Vec<usize> = Vec::new();
-    let mut se: Vec<Option<usize>> = Vec::new();
-    let mut si: Vec<usize> = Vec::new();
-    for &s in cells {
-        if disc[s] >= 0 {
-            continue;
+/// Bridge finding (logic.ts `bridges`) over a flat adjacency, reusing its buffers between calls.
+struct Bridges {
+    start: Vec<u32>,
+    edge: Vec<u32>,
+    to: Vec<u32>,
+    disc: Vec<i32>,
+    low: Vec<i32>,
+    stack: Vec<(u32, u32, u32)>,
+    out: Vec<usize>,
+}
+
+impl Bridges {
+    fn new(p: &Puzzle, adj: &[Vec<usize>]) -> Bridges {
+        let n = adj.len();
+        let mut start = Vec::with_capacity(n + 1);
+        let mut edge = Vec::new();
+        let mut to = Vec::new();
+        for (c, es) in adj.iter().enumerate() {
+            start.push(edge.len() as u32);
+            for &e in es {
+                edge.push(e as u32);
+                to.push(other(p, e, c) as u32);
+            }
         }
-        disc[s] = t;
-        low[s] = t;
-        t += 1;
-        sc.push(s);
-        se.push(None);
-        si.push(0);
-        while !sc.is_empty() {
-            let top = sc.len() - 1;
-            let v = sc[top];
-            let es = &adj[v];
-            if si[top] < es.len() {
-                let e = es[si[top]];
-                si[top] += 1;
-                if Some(e) == skip || Some(e) == se[top] {
-                    continue;
-                }
-                let w = other(p, e, v);
-                if disc[w] < 0 {
-                    disc[w] = t;
-                    low[w] = t;
-                    t += 1;
-                    sc.push(w);
-                    se.push(Some(e));
-                    si.push(0);
-                } else if disc[w] < low[v] {
-                    low[v] = disc[w];
-                }
-            } else {
-                let pe = se[top];
-                sc.pop();
-                se.pop();
-                si.pop();
-                if let Some(&u) = sc.last() {
-                    if low[v] < low[u] {
-                        low[u] = low[v];
+        start.push(edge.len() as u32);
+        Bridges { start, edge, to, disc: vec![-1; n], low: vec![0; n], stack: Vec::with_capacity(n), out: Vec::new() }
+    }
+    /// The bridges with border `skip` (u32::MAX for none) taken away, into `self.out`.
+    fn find(&mut self, cells: &[usize], skip: u32) {
+        const NONE: u32 = u32::MAX;
+        self.disc.iter_mut().for_each(|d| *d = -1);
+        self.out.clear();
+        let mut t = 0i32;
+        for &s in cells {
+            if self.disc[s] >= 0 {
+                continue;
+            }
+            self.disc[s] = t;
+            self.low[s] = t;
+            t += 1;
+            self.stack.push((s as u32, NONE, self.start[s]));
+            while let Some(top) = self.stack.last_mut() {
+                let (v, via, i) = *top;
+                let v = v as usize;
+                if i < self.start[v + 1] {
+                    top.2 += 1;
+                    let e = self.edge[i as usize];
+                    if e == skip || e == via {
+                        continue;
                     }
-                    if low[v] > disc[u] {
-                        out.push(pe.unwrap());
+                    let w = self.to[i as usize] as usize;
+                    if self.disc[w] < 0 {
+                        self.disc[w] = t;
+                        self.low[w] = t;
+                        t += 1;
+                        self.stack.push((w as u32, e, self.start[w]));
+                    } else if self.disc[w] < self.low[v] {
+                        self.low[v] = self.disc[w];
+                    }
+                } else {
+                    self.stack.pop();
+                    if let Some(&(u, _, _)) = self.stack.last() {
+                        let u = u as usize;
+                        if self.low[v] < self.low[u] {
+                            self.low[u] = self.low[v];
+                        }
+                        if self.low[v] > self.disc[u] {
+                            self.out.push(via as usize);
+                        }
                     }
                 }
             }
         }
     }
-    out
 }
 
 /// The matching search of logic.ts `oneExitAreas`.
@@ -693,7 +711,7 @@ fn one_exit_areas(
     m.undo.clear();
     let mut in_reach = vec![0u32; total];
     let mut reach_mark = 0u32;
-    let mut checked: std::collections::HashSet<Vec<usize>> = std::collections::HashSet::new();
+    let mut checked: FxSet<Vec<usize>> = FxSet::default();
     let mut try_area = |area: Option<Vec<usize>>, visit: &mut dyn FnMut(Vec<usize>) -> Option<Contra>| -> Option<Contra> {
         let area = area?;
         let mut tiles: Vec<usize> = area.into_iter().filter(|&t| t < n).collect();
@@ -916,13 +934,15 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
             }
         }
     }
-    let bridges0 = bridges(n, &cells, &adj, p, None);
+    let mut br = Bridges::new(p, &adj);
+    br.find(&cells, u32::MAX);
+    let bridges0 = br.out.clone();
     let mut is_bridge = vec![false; p.edge_count()];
     for &g in &bridges0 {
         is_bridge[g] = true;
     }
     let mut cuts: Vec<Vec<usize>> = bridges0.iter().map(|&g| vec![g]).collect();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: FxSet<(usize, usize)> = FxSet::default();
     for &f in &edges {
         if cuts.len() > MAX_CUTS {
             break;
@@ -930,7 +950,8 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
         if st.segs.has(f) || is_bridge[f] {
             continue;
         }
-        for g in bridges(n, &cells, &adj, p, Some(f)) {
+        br.find(&cells, f as u32);
+        for &g in &br.out {
             if is_bridge[g] {
                 continue;
             }
@@ -1085,7 +1106,7 @@ struct AreaKey {
 type AreaVal = Result<Vec<Ded>, Contra>;
 
 thread_local! {
-    static AREA_CACHE: std::cell::RefCell<std::collections::HashMap<AreaKey, AreaVal>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static AREA_CACHE: std::cell::RefCell<FxMap<AreaKey, AreaVal>> = std::cell::RefCell::new(FxMap::default());
 }
 const AREA_CACHE_SIZE: usize = 4000;
 
@@ -1904,7 +1925,7 @@ pub fn find_stroke_hint(p: &Puzzle, stroke: &OSet, head: usize, opts: &Opts, rul
     }
     let Some(d) = found else { return Hint::None };
     if !crossed.is_empty() {
-        let mut round_of: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let mut round_of: FxMap<usize, usize> = FxMap::default();
         for (i, ds) in crossed.iter().enumerate() {
             for x in ds {
                 for &e in &x.xs {
@@ -1919,7 +1940,7 @@ pub fn find_stroke_hint(p: &Puzzle, stroke: &OSet, head: usize, opts: &Opts, rul
         };
         let mut used: Vec<(usize, usize)> = Vec::new();
         let mut todo = touching(&d, true);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen: FxSet<usize> = FxSet::default();
         while let Some(e) = todo.pop() {
             if seen.contains(&e) || !round_of.contains_key(&e) {
                 continue;
@@ -2104,7 +2125,7 @@ fn move_places(ds: &[Ded], st: &LogicState) -> usize {
         parent[i] = r;
         r
     }
-    let mut by_edge: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut by_edge: FxMap<usize, usize> = FxMap::default();
     let mut fresh = OSet::new();
     for (i, d) in ds.iter().enumerate() {
         for &e in d.segs.iter().chain(d.xs.iter()) {
