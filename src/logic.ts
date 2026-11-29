@@ -800,10 +800,11 @@ export function findStrokeHint(p: Puzzle, stroke: Set<number>, head: number, opt
   if (all.kind === 'contradiction') return { kind: 'mistake', cell: all.cell, cells: all.cells, fixCells: all.fixCells, reason: all.reason, text: all.hint };
   if (all.kind === 'solved') return { kind: 'solved', text: 'Every tile already has its lines.' };
   const next = (d: Deduction) => d.segments.find((e) => !stroke.has(e) && edgeCells(p, e).includes(head));
-  // The simplest rules first: with each, a line straight away, or else after X marks.
+  // The simplest rules first: with each, a line straight away, or else after X marks on the head's borders.
   let found: Deduction | undefined;
   // The X-mark deductions of each round, in order.
   let crossed: Deduction[][] = [];
+  const atHead = new Set(cellEdges(p, head));
   // Each stage adds the next rule; but before the trial, a stage with only the small
   // checkerboard steps (the trial comes before the bigger ones).
   const stages: { use: Set<RuleId>; small?: boolean }[] = [];
@@ -822,7 +823,9 @@ export function findStrokeHint(p: Puzzle, stroke: Set<number>, head: number, opt
       const ds = an.deductions.filter(ok);
       found = simplest(ds.filter((x) => next(x) !== undefined), order);
       if (found) break;
-      const fresh = ds.filter((x) => x.xs.some((e) => !state.xs.has(e)));
+      // Only X marks on the head's own borders carry over: X marks further off would stand in for
+      // working on the board away from the head, as in a classic puzzle.
+      const fresh = ds.map((x) => ({ ...x, xs: x.xs.filter((e) => atHead.has(e)) })).filter((x) => x.xs.some((e) => !state.xs.has(e)));
       if (!fresh.length) break;
       crossed.push(fresh);
       state = { segments: stroke, xs: new Set([...state.xs, ...fresh.flatMap((x) => x.xs)]) };
