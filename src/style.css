@@ -1273,6 +1273,28 @@ img.icon {
   stroke: var(--hint-x);
 }
 
+/* The step slider under the Solver buttons: drag to scan through the steps, with a count beside it. */
+.scrub-row {
+  align-items: center;
+  gap: 0.6rem;
+}
+.scrub-row > .logic-scrub {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  height: 2rem;
+  accent-color: var(--accent);
+  touch-action: none;
+}
+.scrub-row > .scrub-count {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 /* The Solver section's rows (Logic rules and One-shot; Reset, Back, Step and Easy rules): each shared evenly. */
 .logic-row .btn {
   flex: 1 1 0;

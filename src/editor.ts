@@ -29,7 +29,9 @@ import {
 import { CELL, padFor, renderBoard } from './render';
 import { missingEnds } from './rules';
 import type { LogicReply, LogicRequest } from './logic.worker';
-import { applyStep, logicContradiction, trialPreview, findHint, HINT_ORDER, STROKE_HINT_ORDER, findStrokeHint, RULES, runLogic, TRIAL_RULE, strokeFrom, type LogicCheck, type LogicOptions, type LogicState, type RuleId } from './logic';
+import { logicStep, type LogicStep, type RunAllResult } from './logic-steps';
+import type { StepsMessage, StepsRequest } from './steps.worker';
+import { logicContradiction, HINT_ORDER, STROKE_HINT_ORDER, runLogic, type LogicCheck, type LogicOptions, type LogicState, type RuleId } from './logic';
 import { Storage } from './storage';
 import { tileFixesInBackground, type FixesRun } from './solver-client';
 import type { EndFix } from './solver';
@@ -150,6 +152,24 @@ export class EditorView {
   private runAll: Worker | null = null;
   private runAllId = 0;
   private runAllBtn!: HTMLButtonElement;
+  /**
+   * The step slider: every Step from the drawn lines, worked out ahead in a worker (`steps`, the
+   * last one, once `stepsDone`, being where they end), for the puzzle and lines in `stepsKey`.
+   */
+  private steps: LogicStep[] = [];
+  private stepsDone = false;
+  private stepsKey = '';
+  private stepsWorker: Worker | null = null;
+  private scrub!: HTMLInputElement;
+  private scrubCount!: HTMLElement;
+  private stepBtn!: HTMLButtonElement;
+  private resetBtn!: HTMLButtonElement;
+  /**
+   * After Run all, how deep the logic's history was before it (the run itself being the next
+   * entry): the slider then sits at its end, as that's where Run all gets to; Back past it, or the
+   * slider, puts it back on the steps.
+   */
+  private runAllDepth: number | null = null;
   private logicNote = '';
   /** The rules the logic tools use: always the hint engine's, as in Play. */
   private get logicRules(): RuleId[] {
@@ -212,6 +232,10 @@ export class EditorView {
             <button class="btn stacked" data-logic="back" title="Undo the last logic step">${ICONS.stepBack}<span>Back</span></button>
             <button class="btn stacked" data-logic="step" title="Logic step">${ICONS.step}<span>Step</span></button>
             <button class="btn stacked" data-logic="fast" title="Run all: apply every rule until stuck (tap again to stop)">${ICONS.fastForward}<span>Run all</span></button>
+          </div>
+          <div class="toolbar-row scrub-row">
+            <input type="range" class="logic-scrub" min="0" max="0" value="0" step="1" aria-label="Steps of the solution">
+            <span class="scrub-count"></span>
           </div>
         </details>
         <details class="toolbar-section" open data-section="Transform Grid">
@@ -289,12 +313,17 @@ export class EditorView {
     this.suggestBar = this.el.querySelector<HTMLElement>('.suggest-progress')!;
     this.oneShotBtn = q<HTMLButtonElement>('[data-act=oneshot]');
     this.oneShotBtn.addEventListener('click', () => this.toggleOneShot());
-    q<HTMLButtonElement>('[data-logic=step]').addEventListener('click', () => this.stepLogic());
+    this.stepBtn = q<HTMLButtonElement>('[data-logic=step]');
+    this.stepBtn.addEventListener('click', () => this.stepLogic());
     this.logicBackBtn = q<HTMLButtonElement>('[data-logic=back]');
     this.logicBackBtn.addEventListener('click', () => this.stepLogicBack());
+    this.scrub = q<HTMLInputElement>('.logic-scrub');
+    this.scrubCount = q<HTMLElement>('.scrub-count');
+    this.scrub.addEventListener('input', () => this.showSteps(Number(this.scrub.value)));
     this.runAllBtn = q<HTMLButtonElement>('[data-logic=fast]');
     this.runAllBtn.addEventListener('click', () => (this.runAll ? this.cancelRunAll() : this.fastForwardLogic()));
-    q<HTMLButtonElement>('[data-logic=reset]').addEventListener('click', () => {
+    this.resetBtn = q<HTMLButtonElement>('[data-logic=reset]');
+    this.resetBtn.addEventListener('click', () => {
       const drawn = this.plan.size > 0;
       this.plan.clear();
       this.resetLogic();
@@ -439,54 +468,123 @@ export class EditorView {
     this.logicTrial = null;
     this.logicHistory = [];
     this.logicNote = '';
+    this.runAllDepth = null;
   }
 
   private stepLogic() {
     this.cancelRunAll();
     this.faintLines = new Set();
     this.clearMessage();
-    const p = this.puzzle;
-    // One step is exactly what a Play hint would suggest, using the hints' rules (for a
-    // one-shot, the next lines of the stroke from the entrance).
-    const stroke = isOneShot(p) ? strokeFrom(p, this.logic.segments) : null;
-    const hint = stroke
-      ? findStrokeHint(p, stroke.lines, stroke.tiles[stroke.tiles.length - 1], this.logicOpts, this.logicRules, this.logic.xs)
-      : findHint(p, this.logic, this.logicRules, this.logicOpts);
+    // On the slider's steps, Step is one place on along it (where they end shown with the last).
+    if (this.onSlider()) return this.showSteps(this.logicSteps + 1);
+    const step = logicStep(this.puzzle, this.logic, this.logicRules, this.logicOpts);
+    if (step.kind === 'step') this.logicHistory.push({ logic: this.logic, steps: this.logicSteps });
+    this.showStep(step, this.logicSteps + 1);
+  }
+
+  /**
+   * Show a step (see logicStep), the `n`th: its marks and the tiles it's about; or where the
+   * steps end, with what came before still shown.
+   */
+  private showStep(step: LogicStep | null, n: number, live = true) {
     this.logicFresh = new Set();
     this.logicFocus = new Set();
     this.logicFocusChecker = false;
     this.logicTrial = null;
-    this.logicBad = hint.kind === 'mistake' ? (hint.cells ?? [hint.cell]) : [];
-    if (hint.kind === 'mistake') {
-      this.showContradiction(hint.reason ?? hint.text, hint.fixCells);
-      return;
-    }
-    if (hint.kind === 'solved') {
-      this.setMessage(`Solved by logic in ${this.logicSteps} step${this.logicSteps === 1 ? '' : 's'}!`, 'success');
-      return;
-    }
-    if (hint.kind === 'none') {
-      if (stroke && this.strokeStuckProblem(this.logicRules)) return;
+    this.logicBad = step?.kind === 'mistake' ? step.cells : [];
+    this.logicNote = '';
+    if (step?.kind === 'mistake') return this.showContradiction(step.reason, step.fixCells);
+    if (step?.kind === 'solved') return this.setMessage(`Solved by logic in ${this.logicSteps} step${this.logicSteps === 1 ? '' : 's'}!`, 'success');
+    if (step?.kind === 'none') {
+      // Running the rest of the board is slow: only for Step, not while scanning with the slider.
+      if (live && isOneShot(this.puzzle) && this.strokeStuckProblem(this.logicRules)) return;
       this.logicNote = this.logicSteps
         ? `Stuck after ${this.logicSteps} step${this.logicSteps === 1 ? '' : 's'} — the rules find nothing more.`
         : 'The rules find nothing to fill in.';
-      this.render();
-      return;
+      return this.render();
     }
-    const d = hint.deduction;
-    const drawn = stroke ? stroke.lines : this.logic.segments;
-    const t = d.rule === 'trial' ? trialPreview(p, drawn, d) : null;
-    this.logicHistory.push({ logic: this.logic, steps: this.logicSteps });
-    this.logic = applyStep(stroke ? { segments: stroke.lines, xs: this.logic.xs } : this.logic, { segments: d.segments, xs: d.xs, byRule: {}, solved: false });
-    this.logicFresh = new Set([...d.segments, ...d.xs]);
-    // A trial is about its border's two tiles (as in Play); its cells are where it breaks, shown in red.
-    this.logicFocus = new Set(t ? edgeCells(p, d.xs[0] ?? d.segments[0]) : (d.cells ?? [d.cell]));
-    this.logicFocusChecker = d.rule === 'balance';
-    this.logicTrial = t ? { phantom: new Set(t.phantom), broken: new Set(t.broken.filter((c) => !this.logicFocus.has(c))) } : null;
-    this.logicSteps++;
-    const label = [...RULES, TRIAL_RULE].find((r) => r.id === d.rule)?.label ?? d.rule;
-    this.logicNote = `Step ${this.logicSteps} · ${label}`;
+    if (step) {
+      this.logic = { segments: new Set(step.segments), xs: new Set(step.xs) };
+      this.logicFresh = new Set(step.fresh);
+      this.logicFocus = new Set(step.focus);
+      this.logicFocusChecker = step.checker;
+      this.logicTrial = step.trial && { phantom: new Set(step.trial.phantom), broken: new Set(step.trial.broken) };
+      this.logicSteps = n;
+      this.logicNote = `Step ${n} · ${step.label}`;
+    }
     this.render();
+  }
+
+  /** The slider moved: show the logic after its first `k` steps (and where they end, at the end). */
+  private showSteps(k: number) {
+    this.cancelRunAll();
+    this.clearFixes();
+    this.faintLines = new Set();
+    this.clearMessage();
+    const found = this.steps.filter((x) => x.kind === 'step');
+    k = Math.min(k, found.length);
+    const start: LogicState = { segments: new Set(this.plan), xs: new Set() };
+    const states = [start, ...found.map((x) => ({ segments: new Set(x.segments), xs: new Set(x.xs) }))];
+    this.runAllDepth = null;
+    this.logicHistory = states.slice(0, k).map((logic, i) => ({ logic, steps: i }));
+    this.logic = states[k];
+    this.logicSteps = k;
+    const end = this.stepsDone && k === found.length ? this.steps[this.steps.length - 1] : null;
+    if (k > 0) this.showStep(found[k - 1], k, false);
+    if (end) this.showStep(end, k, false);
+    else if (k === 0) this.showStep(null, 0, false);
+  }
+
+  /** The logic shown is that after one of the slider's steps (all worked out), the `logicSteps`th. */
+  private onSlider() {
+    if (!this.stepsDone || this.runAllDepth !== null) return false;
+    const found = this.steps.filter((x): x is Extract<LogicStep, { kind: 'step' }> => x.kind === 'step');
+    const k = this.logicSteps;
+    if (k > found.length) return false;
+    const segments = k ? found[k - 1].segments : [...this.plan];
+    const xs = k ? found[k - 1].xs : [];
+    return segments.length === this.logic.segments.size && xs.length === this.logic.xs.size && segments.every((e) => this.logic.segments.has(e));
+  }
+
+  /** Work out the slider's steps again if the puzzle or the drawn lines changed. */
+  private ensureSteps() {
+    const key = `${encodePuzzle(this.puzzle)}|${[...this.plan].sort((a, b) => a - b).join(',')}`;
+    if (key === this.stepsKey) return;
+    this.stepsKey = key;
+    this.stepsWorker?.terminate();
+    this.steps = [];
+    this.stepsDone = false;
+    const worker = new Worker(new URL('./steps.worker.ts', import.meta.url), { type: 'module' });
+    this.stepsWorker = worker;
+    worker.onmessage = (ev: MessageEvent<StepsMessage>) => {
+      if (this.stepsWorker !== worker) return;
+      this.steps.push(ev.data.step);
+      if (ev.data.done) {
+        this.stepsDone = true;
+        this.stepsWorker = null;
+        worker.terminate();
+      }
+      this.updateScrub();
+    };
+    worker.postMessage({ code: encodePuzzle(this.puzzle), rules: this.logicRules, opts: this.logicOpts, segments: [...this.plan] } satisfies StepsRequest);
+    this.updateScrub();
+  }
+
+  /** The slider's length (the steps found so far) and place (the logic shown, while it's the slider's). */
+  private updateScrub() {
+    const n = this.steps.filter((x) => x.kind === 'step').length;
+    this.scrub.max = String(n);
+    const at = this.runAllDepth !== null ? n : Math.min(this.logicSteps, n);
+    this.scrub.value = String(at);
+    this.scrub.disabled = n === 0;
+    this.scrubCount.textContent = `${at} / ${n}${this.stepsDone ? '' : '…'}`;
+    // At the slider's end there are no more steps to take (solved, stuck or a mistake).
+    const end = this.stepsDone && at >= n;
+    this.stepBtn.disabled = end;
+    // Run all stays on while it runs, so it can be stopped.
+    this.runAllBtn.disabled = end && !this.runAll;
+    // Nothing to reset: no steps taken, and no lines drawn with the Desired solution tool.
+    this.resetBtn.disabled = this.logicHistory.length === 0 && this.logicSteps === 0 && this.plan.size === 0;
   }
 
   /** Run every rule (the hints') until they find nothing more, as one step, in a worker (it can take a while). */
@@ -503,33 +601,42 @@ export class EditorView {
       const r = ev.data;
       if (r.id !== this.runAllId) return;
       this.cancelRunAll();
-      const state: LogicState = { segments: new Set(r.segments), xs: new Set(r.xs) };
-      const fresh = new Set([...state.segments, ...state.xs].filter((e) => !start.segments.has(e) && !start.xs.has(e)));
-      const lines = [...state.segments].filter((e) => !start.segments.has(e)).length;
-      const xs = fresh.size - lines;
-      if (fresh.size) {
-        // The whole run counts as one step, so Back undoes it in one go.
-        this.logicHistory.push(before);
-        this.logic = state;
-        this.logicSteps++;
-      }
-      this.clearMessage();
-      this.faintLines = new Set(r.faint);
-      this.logicFresh = fresh;
-      this.logicFocus = new Set();
-      this.logicFocusChecker = false;
-      this.logicTrial = null;
-      const c = r.contradiction;
-      this.logicBad = c ? (c.cells ?? [c.cell]) : [];
-      const added = [lines ? `+${lines} line${lines === 1 ? '' : 's'}` : '', xs ? `+${xs} X` : ''].filter(Boolean).join(', ');
-      if (c) this.showContradiction(c.reason, c.fixCells);
-      else if (r.solved) this.setMessage(`Run all: ${added ? added + ', and ' : ''}the rules solve it!`, 'success');
-      else {
-        this.logicNote = fresh.size ? `Run all: ${added}. The rules find nothing more.` : 'The rules find nothing more.';
-        this.render();
-      }
+      const depth = this.logicHistory.length;
+      this.showRunAll(r, before);
+      if (this.logicHistory.length > depth) this.runAllDepth = depth;
+      this.updateScrub();
     };
     worker.postMessage({ id, code: encodePuzzle(p), rules: this.logicRules, opts: this.logicOpts, segments: [...start.segments], xs: [...start.xs] } satisfies LogicRequest);
+  }
+
+  /** Show what Run all found from `before` (the logic it started from), as one step. */
+  private showRunAll(r: RunAllResult, before: { logic: LogicState; steps: number }) {
+    const start = before.logic;
+    const state: LogicState = { segments: new Set(r.segments), xs: new Set(r.xs) };
+    const fresh = new Set([...state.segments, ...state.xs].filter((e) => !start.segments.has(e) && !start.xs.has(e)));
+    const lines = [...state.segments].filter((e) => !start.segments.has(e)).length;
+    const xs = fresh.size - lines;
+    if (fresh.size) {
+      // The whole run counts as one step, so Back undoes it in one go.
+      this.logicHistory.push(before);
+      this.logic = state;
+      this.logicSteps++;
+    }
+    this.clearMessage();
+    this.faintLines = new Set(r.faint);
+    this.logicFresh = fresh;
+    this.logicFocus = new Set();
+    this.logicFocusChecker = false;
+    this.logicTrial = null;
+    const c = r.contradiction;
+    this.logicBad = c ? (c.cells ?? [c.cell]) : [];
+    const added = [lines ? `+${lines} line${lines === 1 ? '' : 's'}` : '', xs ? `+${xs} X` : ''].filter(Boolean).join(', ');
+    if (c) this.showContradiction(c.reason, c.fixCells);
+    else if (r.solved) this.setMessage(`Run all: ${added ? added + ', and ' : ''}the rules solve it!`, 'success');
+    else {
+      this.logicNote = fresh.size ? `Run all: ${added}. The rules find nothing more.` : 'The rules find nothing more.';
+      this.render();
+    }
   }
 
   /** Stop Run all, if it's running. */
@@ -543,6 +650,11 @@ export class EditorView {
 
   private stepLogicBack() {
     this.cancelRunAll();
+    // On the slider's steps, Back is one place back on the slider, showing the step before (its
+    // marks and tiles highlighted, as when dragging it back); after Run all, one back from its end.
+    const n = this.steps.filter((x) => x.kind === 'step').length;
+    if (this.stepsDone && n && this.runAllDepth !== null) return this.showSteps(n - 1);
+    if (this.logicSteps > 0 && this.onSlider()) return this.showSteps(this.logicSteps - 1);
     this.faintLines = new Set();
     const prev = this.logicHistory.pop();
     if (!prev) return;
@@ -550,6 +662,7 @@ export class EditorView {
     // Lines drawn since stay drawn.
     this.logic = { segments: new Set([...prev.logic.segments, ...this.plan]), xs: new Set([...prev.logic.xs].filter((e) => !this.plan.has(e))) };
     this.logicSteps = prev.steps;
+    if (this.runAllDepth !== null && this.logicHistory.length <= this.runAllDepth) this.runAllDepth = null;
     this.logicFresh = new Set();
     this.logicFocus = new Set();
     this.logicFocusChecker = false;
@@ -1277,6 +1390,10 @@ export class EditorView {
   }
 
   render(): void {
+    if (this.scrub) {
+      this.ensureSteps();
+      this.updateScrub();
+    }
     const p = this.puzzle;
     // The logic helper's marks show until the next edit.
     const logic = this.logicSteps > 0 || this.logicBad.length > 0;
