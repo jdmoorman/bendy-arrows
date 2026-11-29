@@ -528,10 +528,15 @@ impl Bridges {
 /// Most neighbours a node of the matching graph has: 4 tiles and a link to an end node.
 const STRIDE: usize = 6;
 
+#[derive(Clone, Copy, Default)]
+struct Link {
+    to: u32,
+    via: u32,
+}
+
 struct Matcher<'a> {
     /// Neighbours of node t at t * STRIDE .. t * STRIDE + deg[t], with the border each goes through.
-    nbr: Vec<usize>,
-    via: Vec<usize>,
+    links: Vec<Link>,
     deg: Vec<u8>,
     /// The last area `grow` made, and how many of its nodes it looked out from.
     area: Vec<usize>,
@@ -556,12 +561,14 @@ impl<'a> Matcher<'a> {
         self.partner[a] = b;
     }
     fn augment(&mut self, t: usize, within: Option<(&[u32], u32)>) -> bool {
+        let (skip, skip2, skip3) = (self.skip, self.skip2, self.skip3);
         for i in t * STRIDE..t * STRIDE + self.deg[t] as usize {
-            let v = self.via[i] as isize;
-            if v == self.skip || v == self.skip2 || v == self.skip3 {
+            let l = self.links[i];
+            let v = l.via as isize;
+            if v == skip || v == skip2 || v == skip3 {
                 continue;
             }
-            let m = self.nbr[i];
+            let m = l.to as usize;
             if let Some((w, mk)) = within {
                 if w[m] != mk {
                     continue;
@@ -599,15 +606,17 @@ impl<'a> Matcher<'a> {
         let mut real = if x < n { 1 } else { 0 };
         let mut i = 0;
         let mut ok = true;
+        let sx = self.shaded[x];
         'grow: while i < area.len() {
             let t = area[i];
-            if self.shaded[t] == self.shaded[x] {
+            if self.shaded[t] == sx {
                 for j in t * STRIDE..t * STRIDE + self.deg[t] as usize {
-                    let v = self.via[j] as isize;
+                    let l = self.links[j];
+                    let v = l.via as isize;
                     if v == e || v == e2 || v == e3 {
                         continue;
                     }
-                    let m = self.nbr[j];
+                    let m = l.to as usize;
                     if m as isize == y {
                         ok = false;
                         break 'grow;
@@ -682,18 +691,16 @@ fn one_exit_areas(
     for c in 0..n {
         shade[c] = ((c / p.w + c % p.w) % 2) as u8;
     }
-    let mut nbr = vec![0usize; total * STRIDE];
-    let mut via = vec![0usize; total * STRIDE];
+    let mut links = vec![Link::default(); total * STRIDE];
     let mut deg = vec![0u8; total];
-    let mut add = |a: usize, b: usize, e: usize, nbr: &mut Vec<usize>, via: &mut Vec<usize>| {
+    let mut add = |a: usize, b: usize, e: usize, links: &mut Vec<Link>| {
         let k = a * STRIDE + deg[a] as usize;
-        nbr[k] = b;
-        via[k] = e;
+        links[k] = Link { to: b as u32, via: e as u32 };
         deg[a] += 1;
     };
     for &c in cells {
         for &e in &adj[c] {
-            add(c, other(p, e, c), e, &mut nbr, &mut via);
+            add(c, other(p, e, c), e, &mut links);
         }
     }
     let mut borders: Vec<(usize, usize, usize)> = edges
@@ -704,9 +711,9 @@ fn one_exit_areas(
         })
         .collect();
     let mut made = p.edge_count();
-    let mut link = |a: usize, b: usize, nbr: &mut Vec<usize>, via: &mut Vec<usize>, borders: &mut Vec<(usize, usize, usize)>| {
-        add(a, b, made, nbr, via);
-        add(b, a, made, nbr, via);
+    let mut link = |a: usize, b: usize, links: &mut Vec<Link>, borders: &mut Vec<(usize, usize, usize)>| {
+        add(a, b, made, links);
+        add(b, a, made, links);
         borders.push((made, a, b));
         made += 1;
     };
@@ -718,18 +725,17 @@ fn one_exit_areas(
     if ends.len() == 1 || (ends.len() == 2 && shade[ends[0]] == shade[ends[1]]) {
         shade[n] = 1 - shade[ends[0]];
         for &c in &ends {
-            link(c, n, &mut nbr, &mut via, &mut borders);
+            link(c, n, &mut links, &mut borders);
         }
     } else if ends.len() == 2 {
         shade[n] = 1 - shade[ends[0]];
         shade[n + 1] = 1 - shade[ends[1]];
-        link(ends[0], n, &mut nbr, &mut via, &mut borders);
-        link(ends[1], n + 1, &mut nbr, &mut via, &mut borders);
-        link(n, n + 1, &mut nbr, &mut via, &mut borders);
+        link(ends[0], n, &mut links, &mut borders);
+        link(ends[1], n + 1, &mut links, &mut borders);
+        link(n, n + 1, &mut links, &mut borders);
     }
     let mut m = Matcher {
-        nbr,
-        via,
+        links,
         deg,
         area: Vec::with_capacity(total),
         stop: 0,
@@ -807,9 +813,9 @@ fn one_exit_areas(
                     continue;
                 }
                 for j in u * STRIDE..u * STRIDE + m.deg[u] as usize {
-                    let z = m.nbr[j];
-                    if m.via[j] != e && in_reach[z] == reach_mark {
-                        more.push((u, z, m.via[j]));
+                    let (z, v) = (m.links[j].to as usize, m.links[j].via as usize);
+                    if v != e && in_reach[z] == reach_mark {
+                        more.push((u, z, v));
                     }
                 }
             }
