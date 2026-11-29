@@ -88,7 +88,71 @@ pub fn parity_check(p: &Puzzle) -> Parity {
     Parity { ok: true, end_color }
 }
 
-struct Search<'a> {
+/// Tiles as bits, `W` words of 64 (tile `c` is bit `c % 64` of word `c / 64`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Bits<const W: usize>([u64; W]);
+
+impl<const W: usize> Bits<W> {
+    const ZERO: Self = Bits([0; W]);
+    fn has(&self, c: usize) -> bool {
+        self.0[c >> 6] >> (c & 63) & 1 != 0
+    }
+    fn set(&mut self, c: usize) {
+        self.0[c >> 6] |= 1 << (c & 63);
+    }
+    fn clear(&mut self, c: usize) {
+        self.0[c >> 6] &= !(1 << (c & 63));
+    }
+    fn and(self, o: Self) -> Self {
+        Bits(std::array::from_fn(|i| self.0[i] & o.0[i]))
+    }
+    fn or(self, o: Self) -> Self {
+        Bits(std::array::from_fn(|i| self.0[i] | o.0[i]))
+    }
+    fn and_not(self, o: Self) -> Self {
+        Bits(std::array::from_fn(|i| self.0[i] & !o.0[i]))
+    }
+    fn is_zero(&self) -> bool {
+        self.0.iter().all(|&x| x == 0)
+    }
+    fn count(&self) -> u32 {
+        self.0.iter().map(|x| x.count_ones()).sum()
+    }
+    fn add(self, o: Self) -> Self {
+        let mut out = [0; W];
+        let mut carry = false;
+        for i in 0..W {
+            let (a, c1) = self.0[i].overflowing_add(o.0[i]);
+            let (b, c2) = a.overflowing_add(carry as u64);
+            out[i] = b;
+            carry = c1 || c2;
+        }
+        Bits(out)
+    }
+    /// The bits back to front (bit `i` to bit `64 W - 1 - i`).
+    fn rev(self) -> Self {
+        Bits(std::array::from_fn(|i| self.0[W - 1 - i].reverse_bits()))
+    }
+    /// From each tile of `self`, on up through `links` (tiles joined to the next one up): each
+    /// run of links a tile is on fills, through the run's last tile.
+    fn fill_up(self, links: Self) -> Self {
+        let mut x = self.and(links).add(links);
+        for i in 0..W {
+            x.0[i] ^= links.0[i];
+        }
+        self.or(x)
+    }
+    /// Every tile moved `k` places up (0 < k < 64).
+    fn up(self, k: u32) -> Self {
+        Bits(std::array::from_fn(|i| self.0[i] << k | if i > 0 { self.0[i - 1] >> (64 - k) } else { 0 }))
+    }
+    /// Every tile moved `k` places down (0 < k < 64).
+    fn down(self, k: u32) -> Self {
+        Bits(std::array::from_fn(|i| self.0[i] >> k | if i + 1 < W { self.0[i + 1] << (64 - k) } else { 0 }))
+    }
+}
+
+struct Search<'a, const W: usize> {
     p: &'a Puzzle,
     adj: Vec<Vec<usize>>,
     open: Vec<usize>,
@@ -96,9 +160,17 @@ struct Search<'a> {
     required: Vec<usize>,
     required_at: Vec<Vec<usize>>,
     visited: Vec<bool>,
-    mark: Vec<u32>,
-    stamp: u32,
-    stack: Vec<usize>,
+    /// Open tiles not yet visited.
+    free: Bits<W>,
+    /// Tiles with a line to the east, west, south and north.
+    go: [Bits<W>; 4],
+    /// Each tile's unvisited neighbours (through an open border).
+    free_deg: Vec<u8>,
+    /// Unvisited tiles with no unvisited neighbour, and with one.
+    deg0: Bits<W>,
+    deg1: Bits<W>,
+    /// Each tile's neighbours.
+    nbr: Vec<Bits<W>>,
     order: Vec<usize>,
     visited_count: usize,
     nodes: u64,
@@ -109,7 +181,7 @@ struct Search<'a> {
     rand: Option<u32>,
 }
 
-impl Search<'_> {
+impl<const W: usize> Search<'_, W> {
     fn done(&self) -> bool {
         self.aborted || self.found.len() >= self.max
     }
@@ -135,61 +207,76 @@ impl Search<'_> {
             self.found.push(edges);
         }
     }
-    fn feasible(&mut self, cur: usize) -> bool {
-        let remaining = self.open.len() - self.visited_count;
-        if remaining == 0 {
+    fn mark_deg(&mut self, u: usize) {
+        self.deg0.clear(u);
+        self.deg1.clear(u);
+        if !self.visited[u] {
+            match self.free_deg[u] {
+                0 => self.deg0.set(u),
+                1 => self.deg1.set(u),
+                _ => {}
+            }
+        }
+    }
+    fn visit(&mut self, c: usize) {
+        self.visited[c] = true;
+        self.visited_count += 1;
+        self.free.clear(c);
+        self.mark_deg(c);
+        for i in 0..self.adj[c].len() {
+            let m = self.adj[c][i];
+            self.free_deg[m] -= 1;
+            self.mark_deg(m);
+        }
+    }
+    fn unvisit(&mut self, c: usize) {
+        self.visited[c] = false;
+        self.visited_count -= 1;
+        self.free.set(c);
+        self.mark_deg(c);
+        for i in 0..self.adj[c].len() {
+            let m = self.adj[c][i];
+            self.free_deg[m] += 1;
+            self.mark_deg(m);
+        }
+    }
+    /// Whether the unvisited tiles can still be drawn from `cur`: each has two ways in (counting
+    /// `cur`), except at most one end (the exit, if fixed), and all are reachable from `cur`.
+    fn feasible(&self, cur: usize) -> bool {
+        if self.visited_count == self.open.len() {
             return true;
         }
-        self.stamp = self.stamp.wrapping_add(1);
-        if self.stamp == 0 {
-            self.mark.iter_mut().for_each(|m| *m = 0);
-            self.stamp = 1;
-        }
-        let st = self.stamp;
-        self.stack.clear();
-        self.stack.push(cur);
-        self.mark[cur] = st;
-        let mut reached = 0;
-        while let Some(c) = self.stack.pop() {
-            for &nb in &self.adj[c] {
-                if !self.visited[nb] && self.mark[nb] != st {
-                    self.mark[nb] = st;
-                    reached += 1;
-                    self.stack.push(nb);
-                }
-            }
-        }
-        if reached < remaining {
+        let near = self.nbr[cur];
+        if !self.deg0.and_not(near).is_zero() {
             return false;
         }
-        let mut ends = 0;
-        for &u in &self.open {
-            if self.visited[u] {
-                continue;
-            }
-            let mut avail = 0;
-            for &nb in &self.adj[u] {
-                if !self.visited[nb] || nb == cur {
-                    avail += 1;
-                }
-            }
-            if avail < 2 {
-                if avail == 0 {
-                    return false;
-                }
-                if self.endpoints.len() == 2 && u != self.endpoints[1] {
-                    return false;
-                }
-                ends += 1;
-                if ends > 1 {
+        let ends = self.deg1.and_not(near).or(self.deg0.and(near));
+        match ends.count() {
+            0 => {}
+            1 => {
+                if self.endpoints.len() == 2 && !ends.has(self.endpoints[1]) {
                     return false;
                 }
             }
+            _ => return false,
         }
-        true
-    }
-    fn onward(&self, c: usize) -> usize {
-        self.adj[c].iter().filter(|&&nb| !self.visited[nb]).count()
+        let w = self.p.w as u32;
+        let free = self.free;
+        let [e, wst, s, n] = self.go;
+        // Free tiles with a line east to a free tile, and (back to front) west.
+        let east = e.and(free).and(free.down(1));
+        let west = wst.and(free).and(free.up(1)).rev();
+        let mut reach = near.and(free);
+        loop {
+            // Whole rows at a time: east, then west, then a step north and south.
+            let row = reach.fill_up(east);
+            let row = row.or(row.rev().fill_up(west).rev());
+            let grown = row.or(row.and(s).up(w)).or(row.and(n).down(w)).and(free);
+            if grown == reach {
+                return reach == free;
+            }
+            reach = grown;
+        }
     }
     fn dfs(&mut self, cur: usize, prev: Option<usize>) {
         self.nodes += 1;
@@ -219,38 +306,52 @@ impl Search<'_> {
             }
             forced = Some(g);
         }
-        let mut cands: Vec<usize> = match forced {
-            Some(f) => vec![f],
-            None => self.adj[cur].iter().copied().filter(|&nb| !self.visited[nb]).collect(),
-        };
-        if cands.len() > 1 {
+        let mut cands = [0usize; 4];
+        let mut k = 0;
+        match forced {
+            Some(f) => {
+                cands[0] = f;
+                k = 1;
+            }
+            None => {
+                for &nb in &self.adj[cur] {
+                    if !self.visited[nb] {
+                        cands[k] = nb;
+                        k += 1;
+                    }
+                }
+            }
+        }
+        if k > 1 {
             if self.rand.is_some() {
-                for i in (1..cands.len()).rev() {
+                for i in (1..k).rev() {
                     let j = (self.next_rand() * (i + 1) as f64) as usize;
                     cands.swap(i, j);
                 }
             }
-            let keys: Vec<(usize, usize)> = cands.iter().map(|&c| (self.onward(c), c)).collect();
-            let mut idx: Vec<usize> = (0..cands.len()).collect();
-            idx.sort_by_key(|&i| keys[i].0);
-            cands = idx.into_iter().map(|i| keys[i].1).collect();
+            // Fewest ways on first, ties kept in order.
+            for i in 1..k {
+                let mut j = i;
+                while j > 0 && self.free_deg[cands[j - 1]] > self.free_deg[cands[j]] {
+                    cands.swap(j - 1, j);
+                    j -= 1;
+                }
+            }
         }
-        for next in cands {
+        for &next in &cands[..k] {
             if self.visited[next] {
                 continue;
             }
             if self.endpoints.len() == 2 && next == self.endpoints[1] && self.visited_count + 1 < open_count {
                 continue;
             }
-            self.visited[next] = true;
-            self.visited_count += 1;
+            self.visit(next);
             self.order.push(next);
             if self.feasible(next) {
                 self.dfs(next, Some(cur));
             }
             self.order.pop();
-            self.visited_count -= 1;
-            self.visited[next] = false;
+            self.unvisit(next);
             if self.done() {
                 return;
             }
@@ -331,7 +432,46 @@ pub fn solve(p: &Puzzle, opts: &SolveOpts) -> SolveResult {
             v
         }
     });
-    let mut s = Search {
+    // Words of 64 tiles each, enough for the board.
+    assert!(p.w < 64, "boards 64 or more tiles wide are not supported");
+    macro_rules! by_words {
+        ($($w:literal)*) => {
+            match n.div_ceil(64) {
+                $($w => search::<$w>(p, opts, adj, open, endpoints, required_at, starts, rand),)*
+                _ => panic!("boards over {} tiles are not supported", 64 * 16),
+            }
+        };
+    }
+    by_words!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search<const W: usize>(
+    p: &Puzzle,
+    opts: &SolveOpts,
+    adj: Vec<Vec<usize>>,
+    open: Vec<usize>,
+    endpoints: Vec<usize>,
+    required_at: Vec<Vec<usize>>,
+    starts: Vec<usize>,
+    rand: Option<u32>,
+) -> SolveResult {
+    let n = p.n();
+    let mut free = Bits::<W>::ZERO;
+    for &c in &open {
+        free.set(c);
+    }
+    let mut go = [Bits::<W>::ZERO; 4];
+    let mut nbr = vec![Bits::<W>::ZERO; n];
+    for &c in &open {
+        for &m in &adj[c] {
+            nbr[c].set(m);
+            let d = if m == c + 1 { 0 } else if m + 1 == c { 1 } else if m > c { 2 } else { 3 };
+            go[d].set(c);
+        }
+    }
+    let free_deg: Vec<u8> = adj.iter().map(|a| a.len() as u8).collect();
+    let mut s = Search::<W> {
         p,
         adj,
         open,
@@ -339,9 +479,12 @@ pub fn solve(p: &Puzzle, opts: &SolveOpts) -> SolveResult {
         required: opts.must_use.clone(),
         required_at,
         visited: vec![false; n],
-        mark: vec![0; n],
-        stamp: 0,
-        stack: Vec::new(),
+        free,
+        go,
+        free_deg,
+        deg0: Bits::ZERO,
+        deg1: Bits::ZERO,
+        nbr,
         order: Vec::new(),
         visited_count: 0,
         nodes: 0,
@@ -351,16 +494,18 @@ pub fn solve(p: &Puzzle, opts: &SolveOpts) -> SolveResult {
         max: opts.max_solutions,
         rand,
     };
+    for i in 0..s.open.len() {
+        let c = s.open[i];
+        s.mark_deg(c);
+    }
     for st in starts {
-        s.visited[st] = true;
-        s.visited_count = 1;
+        s.visit(st);
         s.order.push(st);
         if s.required_at[st].len() <= 1 && s.feasible(st) {
             s.dfs(st, None);
         }
         s.order.pop();
-        s.visited[st] = false;
-        s.visited_count = 0;
+        s.unvisit(st);
         if s.done() {
             break;
         }
