@@ -28,10 +28,8 @@ import {
 } from './model';
 import { CELL, padFor, renderBoard } from './render';
 import { missingEnds } from './rules';
-import { ADVANCED_RULES, ALL_RULES, applyStep, logicContradiction, AREA_SOURCES, trialPreview, BASIC_RULES, findHint, findStrokeHint, RULES, runLogic, TRIAL_RULE, runStroke, strokeFrom, type AreaSource, type LogicCheck, type LogicOptions, type LogicState, type RuleId, type RuleInfo } from './logic';
-import type { LogicReply, LogicRequest } from './logic.worker';
+import { ADVANCED_RULES, applyStep, logicContradiction, trialPreview, findHint, HINT_ORDER, STROKE_HINT_ORDER, findStrokeHint, RULES, runLogic, TRIAL_RULE, runStroke, strokeFrom, type LogicCheck, type LogicOptions, type LogicState, type RuleId } from './logic';
 import { Storage } from './storage';
-import { openSheet } from './ui';
 import { tileFixesInBackground, type FixesRun } from './solver-client';
 import type { EndFix } from './solver';
 import { suggestInBackground } from './suggest-client';
@@ -53,7 +51,7 @@ const TOOL_HINT: Record<Tool, string> = {
 /** Why Simplify can't start, by goal failure. */
 const GOAL_FAILURE: Record<GoalFailure, string> = {
   'not unique': 'Not unique: Simplify works once the puzzle has exactly one solution.',
-  'not easy': 'Not solved yet: the chosen logic rules don’t solve this puzzle.',
+  'not easy': 'Not solved yet: the logic rules don’t solve this puzzle.',
 };
 
 export class EditorView {
@@ -92,8 +90,6 @@ export class EditorView {
   private fixEndSpots = new Map<number, 'unique' | 'multiple'>();
   /** The tail was taken away and the head kept: the next end placed is the tail. */
   private loneHead = false;
-  /** Said once a moved end is taken away, if no error shows (see afterChange). */
-  private fixEndNote = '';
   private fixRun: FixesRun | null = null;
   /** A one-shot whose stroke stalls: the lines the rules find over the rest of the board, drawn faintly. */
   private faintLines = new Set<number>();
@@ -111,8 +107,6 @@ export class EditorView {
    */
   private endsForFix: number | null = null;
   private fixEndsRun: { cancel(): void } | null = null;
-  /** The next Auto-apply result decides whether the fix's end marks stay (see afterChange). */
-  private fixEndsCheck = false;
   /** Fixes were asked for and an end just placed: a new contradiction lists its fixes at once. */
   private followFixes = false;
   /** Suggest with the Ends tool: where the missing ends could go (set up by the uniqueness check). */
@@ -136,11 +130,9 @@ export class EditorView {
 
   // Per-gesture state.
   private changed = false;
-  /** The gesture drew desired-solution lines. */
-  private planDrawn = false;
   private paintAdd = true;
 
-  // Logic helper state: deductions so far, the latest step's marks, and the chosen rules.
+  // Logic helper state: deductions so far, the latest step's marks, and the rules.
   private storage = new Storage();
   private logic: LogicState = { segments: new Set(), xs: new Set() };
   private logicFresh = new Set<number>();
@@ -156,20 +148,12 @@ export class EditorView {
   private logicHistory: { logic: LogicState; steps: number }[] = [];
   private logicBackBtn!: HTMLButtonElement;
   private logicNote = '';
-  private logicRules = loadRuleChoice(new Storage());
-  /** Apply the chosen rules after every change, until they get stuck. */
-  /** Which groups of the chosen rules Auto-apply runs after every change. */
-  private autoGroups = loadAutoGroups(new Storage());
-  /** The chosen rules Auto-apply runs: those in a group switched on for it. */
-  private get autoRules(): RuleId[] {
-    return [...this.logicRules].filter((r) => this.autoGroups.has(autoGroupOf(r)));
+  /** The rules the logic tools use: always the hint engine's, as in Play. */
+  private get logicRules(): RuleId[] {
+    return isOneShot(this.puzzle) ? STROKE_HINT_ORDER : HINT_ORDER;
   }
-  private get autoLogic(): boolean {
-    return this.autoRules.length > 0;
-  }
-  /** Logic engine options: whether rooms stop growing at a tie. */
-  private logicOpts: LogicOptions = loadLogicOptions(new Storage());
-  private autoWorker: Worker | null = null;
+  /** Logic engine options: none, as in Play's hints. */
+  private readonly logicOpts: LogicOptions = {};
   private oneShotBtn!: HTMLButtonElement;
   /** Which Simplify goal's removable obstacles are shown, what they are (once worked out), and the search for them. */
   private simplifyGoal: SimplifyGoal | null = null;
@@ -188,7 +172,6 @@ export class EditorView {
   private gridEdit = false;
   private gridBtn!: HTMLButtonElement;
   private handles!: HTMLElement;
-  private autoId = 0;
 
   constructor() {
     this.el = document.createElement('section');
@@ -207,7 +190,7 @@ export class EditorView {
               <button class="seg-btn" data-tool="ends">Ends</button>
               <button class="seg-btn" data-tool="path" title="Draw the lines you want the path to take: logic steps build on them, and Fill obstacles fills in every tile and border without a line">Path</button>
             </div>
-            <button class="btn stacked" data-act="suggest" title="Suggest walls: the change (a wall added, taken away or moved) after which the puzzle scores the most difficulty points with the chosen rules (takes a moment; tap again to stop)">${ICONS.bulb}<span>Suggest</span></button>
+            <button class="btn stacked" data-act="suggest" title="Suggest walls: the change (a wall added, taken away or moved) after which the puzzle scores the most difficulty points with the hints' rules (takes a moment; tap again to stop)">${ICONS.bulb}<span>Suggest</span></button>
           </div>
         </details>
         <details class="toolbar-section" open data-section="Obstacles">
@@ -215,13 +198,12 @@ export class EditorView {
           <div class="toolbar-row fill-row">
             <button class="btn" data-act="clear-obstacles" title="Clear obstacles: delete every wall and black tile">${ICONS.clear}<span>Clear</span></button>
             <button class="btn" data-act="fill" title="Fill obstacles: a black tile on every open tile no line reaches, and a wall on every other border no line crosses">${ICONS.paintBucket}<span>Fill</span></button>
-            <button class="btn" data-act="simplify" aria-pressed="false" title="Simplify: colour the walls and black tiles that could each go on its own, the chosen logic rules still solving the puzzle">${ICONS.eraser}<span>Simplify</span></button>
+            <button class="btn" data-act="simplify" aria-pressed="false" title="Simplify: colour the walls and black tiles that could each go on its own, the logic rules still solving the puzzle">${ICONS.eraser}<span>Simplify</span></button>
           </div>
         </details>
         <details class="toolbar-section" open data-section="Solver">
           <summary class="toolbar-title"><span class="toolbar-chevron">${ICONS.chevron}</span>Solver</summary>
           <div class="toolbar-row logic-row">
-            <button class="btn" data-logic="rules" title="Logic rules">${ICONS.list}<span>Logic rules</span></button>
             <button class="btn" data-act="oneshot" aria-pressed="false" title="One-shot: the path is drawn in one stroke from the tail, and hints and logic follow it">One-shot</button>
             <span class="editor-actions"></span>
           </div>
@@ -292,7 +274,7 @@ export class EditorView {
         this.reshape((p) => transformPuzzle(p, b.dataset.turn as Transform));
       });
     }
-    // Simplify: a toggle highlighting what could go, the chosen logic rules still solving the puzzle.
+    // Simplify: a toggle highlighting what could go, the logic rules still solving the puzzle.
     this.simplifyBtn = q('[data-act=simplify]');
     this.simplifyBtn.addEventListener('click', () => {
       this.simplifyGoal = this.simplifyGoal ? null : 'easy';
@@ -313,7 +295,6 @@ export class EditorView {
     this.logicBackBtn.addEventListener('click', () => this.stepLogicBack());
     q<HTMLButtonElement>('[data-logic=fast]').addEventListener('click', () => this.fastForwardLogic());
     q<HTMLButtonElement>('[data-logic=reset]').addEventListener('click', () => {
-      this.cancelAutoLogic();
       const drawn = this.plan.size > 0;
       this.plan.clear();
       this.resetLogic();
@@ -321,7 +302,6 @@ export class EditorView {
       this.render();
       if (drawn) this.pathChanged();
     });
-    q<HTMLButtonElement>('[data-logic=rules]').addEventListener('click', () => this.openRulesSheet());
     this.undoBtn.addEventListener('click', () => this.undo());
     this.redoBtn.addEventListener('click', () => this.redo());
     const newPuzzle = (): NewPuzzleContext => ({
@@ -426,7 +406,6 @@ export class EditorView {
     this.history.clear();
     this.clearMessage();
     this.render();
-    if (this.autoLogic) this.runAutoLogic();
     if (this.simplifyGoal) this.checkRemovable();
     for (const fn of this.changeListeners) fn(this.puzzle);
     if (this.tool === 'ends' && missingEnds(this.puzzle)) this.suggestEnds();
@@ -434,7 +413,6 @@ export class EditorView {
 
   /** Make the puzzle a one-shot, or an ordinary puzzle again (one undoable step). */
   private toggleOneShot() {
-    this.cancelAutoLogic();
     const on = !this.puzzle.oneShot;
     this.edit((p) => {
       const q = clonePuzzle(p);
@@ -463,11 +441,10 @@ export class EditorView {
   }
 
   private stepLogic() {
-    this.cancelAutoLogic();
     this.faintLines = new Set();
     this.clearMessage();
     const p = this.puzzle;
-    // One step is exactly what a Play hint would suggest, using the chosen rules (for a
+    // One step is exactly what a Play hint would suggest, using the hints' rules (for a
     // one-shot, the next lines of the stroke from the entrance).
     const stroke = isOneShot(p) ? strokeFrom(p, this.logic.segments) : null;
     const hint = stroke
@@ -489,8 +466,8 @@ export class EditorView {
     if (hint.kind === 'none') {
       if (stroke && this.strokeStuckProblem(this.logicRules)) return;
       this.logicNote = this.logicSteps
-        ? `Stuck after ${this.logicSteps} step${this.logicSteps === 1 ? '' : 's'} — the chosen rules find nothing more.`
-        : 'The chosen rules find nothing to fill in.';
+        ? `Stuck after ${this.logicSteps} step${this.logicSteps === 1 ? '' : 's'} — the rules find nothing more.`
+        : 'The rules find nothing to fill in.';
       this.render();
       return;
     }
@@ -510,12 +487,11 @@ export class EditorView {
     this.render();
   }
 
-  /** Take hint-sized steps with the chosen easy rules until they find nothing more. */
+  /** Take hint-sized steps with the easy rules until they find nothing more. */
   private fastForwardLogic() {
-    this.cancelAutoLogic();
     this.faintLines = new Set();
     const p = this.puzzle;
-    const rules = [...this.logicRules].filter((r) => !ADVANCED_RULES.includes(r));
+    const rules = this.logicRules.filter((r) => !ADVANCED_RULES.includes(r));
     const before = { logic: this.logic, steps: this.logicSteps };
     // Speed matters here, not the order a hint would pick: run the easy rules to the end.
     const run = isOneShot(p) ? runStroke(p, rules, this.logic, this.logicOpts) : runLogic(p, rules, this.logic, this.logicOpts);
@@ -545,53 +521,7 @@ export class EditorView {
     }
   }
 
-  /** Run the chosen rules to the end in a worker, replacing any run still going. */
-  private runAutoLogic() {
-    const p = this.puzzle;
-    this.cancelAutoLogic();
-    const id = ++this.autoId;
-    this.autoWorker = new Worker(new URL('./logic.worker.ts', import.meta.url), { type: 'module' });
-    this.autoWorker.onmessage = (ev: MessageEvent<LogicReply>) => {
-      const r = ev.data;
-      if (r.id !== this.autoId) return;
-      this.cancelAutoLogic();
-      this.clearMessage();
-      this.resetLogic();
-      const drawn = this.logic.segments.size;
-      this.logic = { segments: new Set(r.segments), xs: new Set(r.xs) };
-      this.faintLines = new Set(r.faint);
-      // Count the automatic run as one step, so Back clears it and Step carries on from it.
-      if (r.segments.length > drawn || r.xs.length) {
-        this.logicHistory.push({ logic: { segments: new Set(this.plan), xs: new Set() }, steps: 0 });
-        this.logicSteps = 1;
-      }
-      if (this.fixEndsCheck) {
-        this.fixEndsCheck = false;
-        if (!r.contradiction) this.hideFixEnds();
-      }
-      if (!r.contradiction && this.fixEndNote && this.endsForFix !== null) this.setMessage(this.fixEndNote);
-      if (r.contradiction) {
-        this.logicBad = r.contradiction.cells ?? [r.contradiction.cell];
-        this.showContradiction(r.contradiction.reason, r.contradiction.fixCells);
-        return;
-      }
-      if (r.solved) {
-        this.setMessage('Auto-apply: the chosen rules solve it.', 'success');
-        return;
-      }
-      this.logicNote = r.segments.length > drawn || r.xs.length ? 'Auto-apply: the chosen rules get this far, then get stuck.' : 'Auto-apply: the chosen rules find nothing to fill in.';
-      this.render();
-    };
-    this.autoWorker.postMessage({ id, code: encodePuzzle(p), rules: this.autoRules, opts: this.logicOpts, segments: [...this.plan] } satisfies LogicRequest);
-  }
-
-  private cancelAutoLogic() {
-    this.autoWorker?.terminate();
-    this.autoWorker = null;
-  }
-
   private stepLogicBack() {
-    this.cancelAutoLogic();
     this.faintLines = new Set();
     const prev = this.logicHistory.pop();
     if (!prev) return;
@@ -641,7 +571,7 @@ export class EditorView {
       return;
     }
     this.render();
-    const run = removableInBackground(p, goal, this.logicOpts, [...this.logicRules]);
+    const run = removableInBackground(p, goal, this.logicOpts, this.logicRules);
     this.removableRun = run;
     run.result.then(
       (r) => {
@@ -653,7 +583,7 @@ export class EditorView {
         const n = r.walls.size + r.blocked.size;
         const inPairs = new Set(r.pairs.flat()).size;
         const all = p.walls.size + p.blocked.size;
-        const still = goal === 'easy' ? 'the chosen logic rules still solve the puzzle' : 'the solution stays unique';
+        const still = goal === 'easy' ? 'the logic rules still solve the puzzle' : 'the solution stays unique';
         const colour = goal === 'easy' ? 'green' : 'amber';
         const found = [
           n ? `${n} of ${all} obstacles (in ${colour}) could each go on its own` : '',
@@ -663,7 +593,7 @@ export class EditorView {
           found.length
             ? `${found.join('; ')}, and ${still}.${inPairs ? ' Take one tile of a pair away to see its partners.' : ''}`
             : goal === 'easy'
-              ? 'The chosen logic rules need every obstacle: removing any one (or any pair of black tiles) leaves them stuck or the solution not unique.'
+              ? 'The logic rules need every obstacle: removing any one (or any pair of black tiles) leaves them stuck or the solution not unique.'
               : 'Every obstacle is needed: removing any one (or any pair of black tiles) makes the solution not unique.',
         );
       },
@@ -710,7 +640,6 @@ export class EditorView {
       for (const c of [from, to]) p.blocked.delete(c);
     }
     this.plan.add(e);
-    this.planDrawn = true;
     this.logic.segments.add(e);
     this.logic.xs.delete(e);
     this.faintLines = new Set();
@@ -854,161 +783,6 @@ export class EditorView {
     for (let c = 0; c <= p.w; c++) button('+', c === 0 ? 'Add a column on the left' : c === p.w ? 'Add a column on the right' : `Add a column between columns ${c} and ${c + 1}`, x0 + c * cell, y1 + out, p.w < MAX_SIZE, (q) => insertLine(q, 'col', c));
   }
 
-  /** The groups in the Rules sheet (easy rules, Checkerboard balance's areas) listed one by one. */
-  private expandedRuleGroups = new Set<string>();
-
-  private openRulesSheet() {
-    const body = document.createElement('div');
-    body.className = 'sheet-stack';
-    const save = () => {
-      this.storage.saveLogicRules({
-        enabled: [...this.logicRules],
-        known: [...ALL_RULES, TRIAL_RULE.id],
-        autoGroups: [...this.autoGroups],
-        // Saved as the ones switched off, so a newly added kind of area starts on.
-        areaSourcesOff: AREA_SOURCES.filter((x) => !(this.logicOpts.areaSources ?? AREA_SOURCES).includes(x)),
-        checkerboardLinesOnly: !!this.logicOpts.checkerboardLinesOnly,
-      });
-      // A different choice of rules gets a fresh automatic run, and Simplify looks again.
-      if (this.autoLogic) this.runAutoLogic();
-      if (this.simplifyGoal) this.checkRemovable();
-    };
-
-    const switchRow = (label: string, hint: string | HTMLElement, checked: boolean, onChange: (on: boolean) => void, cls = '') => {
-      const row = document.createElement('label');
-      row.className = `switch-row ${cls}`.trim();
-      const text = document.createElement('span');
-      text.className = 'switch-text';
-      const small = document.createElement('small');
-      small.append(hint);
-      text.append(document.createTextNode(label));
-      if (hint) text.append(small);
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.className = 'switch';
-      input.setAttribute('role', 'switch');
-      input.checked = checked;
-      input.addEventListener('change', () => onChange(input.checked));
-      row.append(text, input);
-      body.append(row);
-      return input;
-    };
-
-    const render = () => {
-      body.replaceChildren();
-      // Under a rule's switch: whether Auto-apply runs it after every change, until stuck.
-      const autoRow = (g: AutoGroup) =>
-        switchRow(
-          `Auto-apply ${AUTO_LABELS[g]}`,
-          '',
-          this.autoGroups.has(g),
-          (on) => {
-            on ? this.autoGroups.add(g) : this.autoGroups.delete(g);
-            if (!this.autoLogic) {
-              this.cancelAutoLogic();
-              this.resetLogic();
-              this.render();
-            }
-            save();
-          },
-          'auto-row',
-        );
-      // A switch for several choices at once, with a link to choose them one by one.
-      type Choice = { label: string; hint: string; on: boolean; set: (on: boolean) => void };
-      const group = (key: string, label: string, summary: string, items: Choice[], auto: AutoGroup, main?: Choice) => {
-        const onCount = items.filter((x) => x.on).length;
-        const open = this.expandedRuleGroups.has(key);
-        const hint = document.createElement('span');
-        hint.textContent = `${summary} `;
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'link-btn';
-        toggle.textContent = open ? 'Group them again' : 'Choose them one by one';
-        toggle.addEventListener('click', (ev) => {
-          ev.preventDefault(); // don't flip the switch this link sits in
-          open ? this.expandedRuleGroups.delete(key) : this.expandedRuleGroups.add(key);
-          render();
-        });
-        hint.append(toggle);
-        // With a main choice (a rule and its options), the switch is that rule: on with every
-        // option when switched on, part on when some options are off.
-        const isOn = main ? main.on : onCount === items.length;
-        const all = switchRow(label, hint, isOn && onCount === items.length, (on) => {
-          main?.set(on);
-          if (on || !main) for (const x of items) x.set(on);
-          save();
-          render();
-        });
-        all.indeterminate = main ? main.on && onCount < items.length : onCount > 0 && onCount < items.length;
-        autoRow(auto);
-        if (open) {
-          for (const x of items) {
-            switchRow(
-              x.label,
-              x.hint,
-              x.on,
-              (on) => {
-                x.set(on);
-                save();
-                render();
-              },
-              'sub-rule',
-            );
-          }
-        }
-      };
-      const ruleChoice = (r: RuleInfo): Choice => ({
-        label: r.label,
-        hint: r.hint,
-        on: this.logicRules.has(r.id),
-        set: (on) => (on ? this.logicRules.add(r.id) : this.logicRules.delete(r.id)),
-      });
-      const easy = RULES.filter((r) => !ADVANCED_RULES.includes(r.id));
-      group('easy', 'Easy rules', `${easy.map((r) => r.label).join(', ')}.`, easy.map(ruleChoice), 'easy');
-      for (const r of RULES.filter((r) => ADVANCED_RULES.includes(r.id) && r.id !== 'balance')) {
-        const c = ruleChoice(r);
-        switchRow(c.label, c.hint, c.on, (on) => {
-          c.set(on);
-          save();
-          render();
-        });
-      }
-      // Checkerboard balance, with the kinds of areas it looks at.
-      const sources = new Set(this.logicOpts.areaSources ?? AREA_SOURCES);
-      const areas: Choice[] = AREA_SOURCES.map((src) => ({
-        label: AREA_SOURCE_TEXT[src][0],
-        hint: AREA_SOURCE_TEXT[src][1],
-        on: sources.has(src),
-        set: (on) => {
-          on ? sources.add(src) : sources.delete(src);
-          const list = AREA_SOURCES.filter((x) => sources.has(x));
-          this.logicOpts = { ...this.logicOpts, areaSources: list.length === AREA_SOURCES.length ? undefined : list };
-        },
-      }));
-      const balance = RULES.find((r) => r.id === 'balance')!;
-      group('balance', balance.label, `${balance.hint} Areas: ${AREA_SOURCES.map((x) => AREA_SOURCE_TEXT[x][0].toLowerCase()).join(', ')}.`, areas, 'balance', ruleChoice(balance));
-      switchRow(
-        'Checkerboard rules draw lines only',
-        'On classic boards, Checkerboard balance never puts down X marks. On one-shots it never does anyway.',
-        !!this.logicOpts.checkerboardLinesOnly,
-        (on) => {
-          this.logicOpts = { ...this.logicOpts, checkerboardLinesOnly: on || undefined };
-          save();
-          render();
-        },
-      );
-      const tr = ruleChoice(TRIAL_RULE);
-      switchRow(tr.label, `${tr.hint} Slow, and only on boards of up to 150 tiles.`, tr.on, (on) => {
-        tr.set(on);
-        save();
-        render();
-      });
-      autoRow('trial');
-    };
-    render();
-    openSheet('Logic rules', body);
-  }
-
   /**
    * A contradiction the logic found: say why, and offer to suggest a fix. Asked, look for
    * one-tile changes in and around the highlighted tiles (an open tile made black, or a black
@@ -1095,7 +869,6 @@ export class EditorView {
     this.fixEndsRun?.cancel();
     this.fixEndsRun = null;
     this.endsForFix = null;
-    this.fixEndsCheck = false;
   }
 
   private hideFixEnds() {
@@ -1104,13 +877,11 @@ export class EditorView {
   }
 
   /**
-   * What a suggested fix must leave the puzzle passing: the rules that find errors (those
-   * Auto-apply runs, or with it off every chosen rule), from the lines drawn, finding no
-   * contradiction.
+   * What a suggested fix must leave the puzzle passing: the rules, from the lines drawn,
+   * finding no contradiction.
    */
   private fixCheck(): LogicCheck {
-    const rules = this.autoLogic ? this.autoRules : [...this.logicRules];
-    return { rules, opts: this.logicOpts, segments: [...this.plan] };
+    return { rules: this.logicRules, opts: this.logicOpts, segments: [...this.plan] };
   }
 
   /** The contradiction the fix check's rules find in the puzzle as it is, if any. */
@@ -1168,7 +939,7 @@ export class EditorView {
 
   /**
    * Suggest (or, while one is being worked out, stop): the wall (Walls tool) or black tile (Tiles
-   * tool) after which the chosen logic rules draw the most lines, keeping a solution. Shown
+   * tool) after which the logic rules draw the most lines, keeping a solution. Shown
    * dashed; tapping it places it.
    */
   private suggest() {
@@ -1185,7 +956,7 @@ export class EditorView {
     const fill = this.suggestBar.querySelector('span')!;
     fill.style.width = '0%';
     this.setMessage(`Looking for the ${kind === 'wall' ? 'walls' : 'black tiles'} that score the most difficulty points…`);
-    const run = suggestInBackground(this.puzzle, kind, [...this.logicRules], this.logicOpts, (f) => (fill.style.width = `${Math.round(f * 100)}%`), [...this.plan]);
+    const run = suggestInBackground(this.puzzle, kind, this.logicRules, this.logicOpts, (f) => (fill.style.width = `${Math.round(f * 100)}%`), [...this.plan]);
     this.suggestRun = run;
     this.render();
     run.result
@@ -1328,10 +1099,7 @@ export class EditorView {
   private commitGesture() {
     // Each placement already saved its own undo step; just catch up after the gesture.
     if (this.changed) this.afterChange();
-    // New desired-solution lines: Auto-apply runs again from them.
-    else if (this.planDrawn && this.autoLogic) this.runAutoLogic();
     this.changed = false;
-    this.planDrawn = false;
   }
 
   private afterChange() {
@@ -1344,28 +1112,20 @@ export class EditorView {
     this.resetLogic();
     this.clearMessage();
     this.render();
-    if (this.autoLogic) this.runAutoLogic();
     if (this.simplifyGoal) this.checkRemovable();
     for (const fn of this.changeListeners) fn(this.puzzle);
     const fixEnds = this.endsForFix;
     this.stopFixEnds();
-    this.fixEndNote = '';
     // A fix asked for ends and one was just placed: if that clears the error, the marks go. If
     // it leaves an error (usually a new one), its fixes are listed straight away, marking where
-    // the other end could go if that's among them. With Auto-apply on, its result decides;
-    // otherwise the chosen rules are run here.
+    // the other end could go if that's among them.
     this.followFixes = fixEnds !== null && this.puzzle.endpoints.length > fixEnds && !!missingEnds(this.puzzle);
     if (this.followFixes) {
-      if (this.autoLogic) {
+      const c = this.checkContradiction();
+      if (c) {
         this.showFixEnds();
-        this.fixEndsCheck = true;
-      } else {
-        const c = this.checkContradiction();
-        if (c) {
-          this.showFixEnds();
-          this.logicBad = c.cells ?? [c.cell];
-          this.showContradiction(c.reason, c.fixCells);
-        }
+        this.logicBad = c.cells ?? [c.cell];
+        this.showContradiction(c.reason, c.fixCells);
       }
     }
     // A fix moves the tail or head, and one was just taken away: mark where it could go back,
@@ -1374,14 +1134,11 @@ export class EditorView {
       this.followFixes = true;
       this.showFixEnds();
       const note = `Place the ${this.loneHead ? 'tail' : 'head'} on one of the indicated borders.`;
-      this.fixEndNote = note;
-      if (!this.autoLogic) {
-        const c = this.checkContradiction();
-        if (c) {
-          this.logicBad = c.cells ?? [c.cell];
-          this.showContradiction(c.reason, c.fixCells);
-        } else this.setMessage(note);
-      }
+      const c = this.checkContradiction();
+      if (c) {
+        this.logicBad = c.cells ?? [c.cell];
+        this.showContradiction(c.reason, c.fixCells);
+      } else this.setMessage(note);
     }
     // With the Ends tool, where missing ends could go shows: after placing (or taking away) an
     // end, look again, so the dots fit the ends now placed, until both are placed.
@@ -1535,7 +1292,7 @@ export class EditorView {
     this.suggestBtn.title =
       this.tool === 'ends'
         ? 'Suggest ends: mark every spot on the frame where a missing end gives a solution (tap again to stop)'
-        : `Suggest ${this.tool === 'tiles' ? 'black tiles' : 'walls'}: the change (${this.tool === 'tiles' ? 'a tile or pair added, or a tile moved' : 'a wall added, taken away or moved'}) after which the puzzle scores the most difficulty points with the chosen rules (takes a moment; tap again to stop)`;
+        : `Suggest ${this.tool === 'tiles' ? 'black tiles' : 'walls'}: the change (${this.tool === 'tiles' ? 'a tile or pair added, or a tile moved' : 'a wall added, taken away or moved'}) after which the puzzle scores the most difficulty points with the hints' rules (takes a moment; tap again to stop)`;
     this.suggestBtn.classList.toggle('busy', !!this.suggestRun);
     this.gridBtn.setAttribute('aria-pressed', String(this.gridEdit));
     this.simplifyBtn.setAttribute('aria-pressed', String(!!this.simplifyGoal));
@@ -1585,47 +1342,8 @@ export class EditorView {
   }
 }
 
-/**
- * The saved rule choices. Rules added since the choice was saved start on;
- * a choice saved before the list was recorded knew only the basic rules.
- */
-/** What each source of areas is called in the rules sheet, and what it means. */
-const AREA_SOURCE_TEXT: Record<AreaSource, [string, string]> = {
-  mincut: ['One way out on one colour', 'For each border, the smallest area beside it with as many dark tiles as light whose tiles of one colour leave it only through that border (found with a min cut).'],
-  mincut2: ['Two ways out on one colour', 'For each pair of borders, the smallest area beside them with as many dark tiles as light whose tiles of one colour leave it only through those two borders (found with a min cut).'],
-  mincut3: ['Three ways out on one colour', 'For each three borders, the smallest area beside them with as many dark tiles as light whose tiles of one colour leave it only through those three borders (found with a min cut). Only tried for areas under a quarter of the size of a one-way-out area that gives a move, or half of a two-way-out one.'],
-};
 
-/** The logic options saved with the rule choice. */
-function loadLogicOptions(storage: Storage): LogicOptions {
-  const saved = storage.loadLogicRules();
-  const off = new Set(saved?.areaSourcesOff ?? []);
-  const sources = AREA_SOURCES.filter((x) => !off.has(x));
-  return { areaSources: sources.length < AREA_SOURCES.length ? sources : undefined, ...(saved?.checkerboardLinesOnly ? { checkerboardLinesOnly: true } : {}) };
-}
 
-type AutoGroup = 'easy' | 'balance' | 'trial';
-/** The groups Auto-apply can run, each with its own switch (under its rule's). */
-const AUTO_LABELS: Record<AutoGroup, string> = { easy: 'easy rules', balance: 'Checkerboard balance', trial: 'One-step trial' };
-const autoGroupOf = (r: RuleId): AutoGroup => (r === 'balance' || r === 'trial' ? r : 'easy');
-
-/** The saved Auto-apply groups; an older save's single switch meant every group. */
-function loadAutoGroups(storage: Storage): Set<AutoGroup> {
-  const saved = storage.loadLogicRules();
-  const all = Object.keys(AUTO_LABELS) as AutoGroup[];
-  if (saved?.autoGroups) return new Set(all.filter((g) => saved.autoGroups!.includes(g)));
-  return new Set(saved?.auto ? all : []);
-}
-
-function loadRuleChoice(storage: Storage): Set<RuleId> {
-  const saved = storage.loadLogicRules();
-  if (!saved) return new Set(ALL_RULES);
-  const known = new Set<string>(saved.known ?? BASIC_RULES);
-  const on = new Set<string>(saved.enabled);
-  // The one-step trial is off unless chosen.
-  const chosen = ALL_RULES.filter((r) => on.has(r) || !known.has(r));
-  return new Set([...chosen, ...(on.has(TRIAL_RULE.id) ? [TRIAL_RULE.id] : [])]);
-}
 
 /** A link offered at the end of the message under the board. */
 interface MessageOptions {

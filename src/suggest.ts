@@ -45,7 +45,7 @@ export function suggest(
 }
 
 /**
- * How far a player taking hints one at a time (from the chosen rules) gets: the difficulty
+ * How far a player taking hints one at a time (from the given rules) gets: the difficulty
  * points, whether the hints get stuck, and the lines drawn by then.
  */
 export function playThrough(p: Puzzle, rules: RuleId[], opts: LogicOptions): { points: number; stuck: boolean; lines: number } {

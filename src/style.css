@@ -1493,24 +1493,6 @@ img.icon {
   text-decoration: none;
   cursor: default;
 }
-.switch-row.sub-rule {
-  padding-left: 20px;
-  border-left: 2px solid var(--border);
-  margin-left: 4px;
-}
-/* A rule's Auto-apply switch, just under the rule's own. */
-.switch-row.auto-row {
-  padding-left: 24px;
-  color: var(--text-muted);
-  font-size: 0.95rem;
-}
-.switch:indeterminate {
-  background: var(--accent);
-  opacity: 0.55;
-}
-.switch:indeterminate::after {
-  transform: translateX(10px);
-}
 
 /* An X on a border the path needs (shown by Hint). */
 .xmark.error {

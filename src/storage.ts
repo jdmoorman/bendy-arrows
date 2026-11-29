@@ -45,7 +45,6 @@ const GOLD_KEY = 'bendyarrows.gold.v1';
 const TIMES_KEY = 'hamiltonian.times.v1';
 /** Before the rename to BendyArrows, every key started with this instead of `bendyarrows.`. */
 const OLD_PREFIX = 'hamiltonian.';
-const LOGIC_KEY = 'bendyarrows.logic.v1';
 const GENERATOR_KEY = 'bendyarrows.generator.v1';
 /** The editor's button sections folded shut. */
 const EDITOR_FOLDED_KEY = 'bendyarrows.editorfolded.v1';
@@ -155,7 +154,7 @@ export class Storage {
 
   /** Copy data saved under the old app name to the new keys (the old keys are left alone). */
   private migrateOldKeys(): void {
-    const keys = [LIBRARY_KEY, SESSION_KEY, SETTINGS_KEY, SOLVED_KEY, GOLD_KEY, LOGIC_KEY, GENERATOR_KEY, TABLE_KEY, RATINGS_KEY, SHOW_SOLUTION_KEY];
+    const keys = [LIBRARY_KEY, SESSION_KEY, SETTINGS_KEY, SOLVED_KEY, GOLD_KEY, GENERATOR_KEY, TABLE_KEY, RATINGS_KEY, SHOW_SOLUTION_KEY];
     try {
       for (const key of keys) {
         if (this.store?.getItem(key) !== null) continue;
@@ -270,32 +269,6 @@ export class Storage {
     const list = this.loadGold();
     code = plainCode(code);
     if (!list.includes(code)) this.write(GOLD_KEY, [...list, code]);
-  }
-
-  /**
-   * Enabled logic-helper rules and the rules that existed when they were
-   * saved, or null if never saved. (Old saves are a plain list: `known` is missing.)
-   */
-  loadLogicRules(): { enabled: string[]; known?: string[]; auto?: boolean; autoGroups?: string[]; areaSourcesOff?: string[]; checkerboardLinesOnly?: boolean } | null {
-    const r = this.read<unknown>(LOGIC_KEY, null);
-    const strings = (x: unknown) => (Array.isArray(x) ? x.filter((y): y is string => typeof y === 'string') : []);
-    if (Array.isArray(r)) return { enabled: strings(r) };
-    if (r && typeof r === 'object' && 'enabled' in r) {
-      const o = r as { enabled: unknown; known?: unknown; auto?: unknown; autoGroups?: unknown; areaSourcesOff?: unknown; checkerboardLinesOnly?: unknown };
-      return {
-        enabled: strings(o.enabled),
-        known: Array.isArray(o.known) ? strings(o.known) : undefined,
-        auto: o.auto === true,
-        autoGroups: Array.isArray(o.autoGroups) ? strings(o.autoGroups) : undefined,
-        areaSourcesOff: Array.isArray(o.areaSourcesOff) ? strings(o.areaSourcesOff) : undefined,
-        checkerboardLinesOnly: o.checkerboardLinesOnly === true,
-      };
-    }
-    return null;
-  }
-
-  saveLogicRules(choice: { enabled: string[]; known: string[]; auto?: boolean; autoGroups?: string[]; areaSourcesOff?: string[]; checkerboardLinesOnly?: boolean }): void {
-    this.write(LOGIC_KEY, choice);
   }
 
   /** The generator's last-used options (checked by the caller). */
