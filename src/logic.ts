@@ -331,6 +331,8 @@ function quickRun(p: Puzzle, start: LogicState, maxRounds: number): { state: Log
     if (loop) return { state, broke: { phrase: 'the lines would close a loop too soon', cells: loop, state } };
     const finish = earlyFinish(p, state);
     if (finish) return { state, broke: { phrase: 'the path would reach its end too soon', cells: finish, state } };
+    const sealed = sealedArea(p, state);
+    if (sealed) return { state, broke: { phrase: sealed.phrase, cells: sealed.cells, state } };
     const step = logicStep(p, state, TRIAL_RULES);
     if (step.contradiction) {
       const c = step.contradiction;
@@ -421,6 +423,116 @@ function earlyFinish(p: Puzzle, state: LogicState): number[] | null {
     }
   }
   return on.has(t) && on.size < openCells(p).length ? [...on] : null;
+}
+
+/**
+ * Tiles the path could no longer cover, or null: some tiles walled off from the rest (by X marks,
+ * walls and full tiles), or joined to it by a single border with no end of the path among them,
+ * or an area of tiles with no lines yet that has too few ways out (two, one
+ * in and one out, with no end of the path in it; one with one end; two again with both, unless it
+ * is the whole board).
+ */
+function sealedArea(p: Puzzle, state: LogicState): { phrase: string; cells: number[] } | null {
+  const ends = endpointCells(p);
+  if (ends.length < 2) return null;
+  const need = needs(p);
+  const cells = openCells(p);
+  const n = cellCount(p);
+  const degree = new Int32Array(n);
+  for (const e of state.segments) for (const c of edgeCells(p, e)) degree[c]++;
+  // The borders a path can still cross: its lines, and open borders between tiles with room left.
+  const ways: number[][] = Array.from({ length: n }, () => []);
+  for (let e = 0; e < edgeCount(p); e++) {
+    if (!isUsableEdge(p, e) || state.xs.has(e)) continue;
+    const [a, b] = edgeCells(p, e);
+    if (!state.segments.has(e) && (degree[a] >= need[a] || degree[b] >= need[b])) continue;
+    ways[a].push(e);
+    ways[b].push(e);
+  }
+  const other = (e: number, c: number) => edgeCells(p, e).find((x) => x !== c)!;
+  const spread = (from: number, within: (c: number) => boolean) => {
+    const seen = new Set([from]);
+    const queue = [from];
+    for (let i = 0; i < queue.length; i++)
+      for (const e of ways[queue[i]]) {
+        const m = other(e, queue[i]);
+        if (seen.has(m) || !within(m)) continue;
+        seen.add(m);
+        queue.push(m);
+      }
+    return queue;
+  };
+  const all = spread(cells[0], () => true);
+  if (all.length < cells.length) {
+    const inAll = new Set(all);
+    const rest = cells.filter((c) => !inAll.has(c));
+    return { phrase: 'some tiles would be sealed off', cells: all.length < rest.length ? all : rest };
+  }
+  const isEnd = new Set(ends);
+  // A border that alone joins some tiles to the rest: the path crosses it once at most, so those
+  // tiles need an end of the path (and the rest the other one).
+  const order = new Int32Array(n).fill(-1);
+  const low = new Int32Array(n);
+  const endsUnder = new Int32Array(n);
+  const under: number[][] = Array.from({ length: n }, () => []);
+  const stack: { c: number; via: number; i: number }[] = [{ c: cells[0], via: -1, i: 0 }];
+  let time = 0;
+  order[cells[0]] = low[cells[0]] = time++;
+  endsUnder[cells[0]] = isEnd.has(cells[0]) ? 1 : 0;
+  while (stack.length) {
+    const top = stack[stack.length - 1];
+    if (top.i < ways[top.c].length) {
+      const e = ways[top.c][top.i++];
+      if (e === top.via) continue;
+      const m = other(e, top.c);
+      if (order[m] >= 0) {
+        low[top.c] = Math.min(low[top.c], order[m]);
+        continue;
+      }
+      order[m] = low[m] = time++;
+      endsUnder[m] = isEnd.has(m) ? 1 : 0;
+      stack.push({ c: m, via: e, i: 0 });
+      continue;
+    }
+    stack.pop();
+    const up = stack[stack.length - 1];
+    if (!up) break;
+    low[up.c] = Math.min(low[up.c], low[top.c]);
+    endsUnder[up.c] += endsUnder[top.c];
+    under[up.c].push(top.c);
+    if (low[top.c] > order[up.c] && endsUnder[top.c] !== 1) {
+      const side: number[] = [];
+      const todo = [top.c];
+      while (todo.length) {
+        const c = todo.pop()!;
+        side.push(c);
+        todo.push(...under[c]);
+      }
+      const inSide = new Set(side);
+      const cut = endsUnder[top.c] === 0 ? side : cells.filter((c) => !inSide.has(c));
+      return { phrase: 'some tiles would be left with only one way in and out', cells: cut };
+    }
+  }
+  const done = new Set<number>();
+  for (const c of cells) {
+    if (degree[c] || done.has(c)) continue;
+    const area = spread(c, (m) => !degree[m]);
+    area.forEach((m) => done.add(m));
+    if (area.length === cells.length) continue;
+    const inArea = new Set(area);
+    const endsIn = area.filter((m) => isEnd.has(m)).length;
+    const wanted = endsIn === 1 ? 1 : 2;
+    // Ways out, at most as many into a tile as it has room for.
+    const into = new Map<number, number>();
+    for (const m of area) for (const e of ways[m]) {
+      const t = other(e, m);
+      if (!inArea.has(t)) into.set(t, (into.get(t) ?? 0) + 1);
+    }
+    let out = 0;
+    for (const [t, k] of into) out += Math.min(k, need[t] - degree[t]);
+    if (out < wanted) return { phrase: endsIn === 1 ? 'some tiles would be left with no way in' : 'some tiles would be left without a way both in and out', cells: area };
+  }
+  return null;
 }
 
 /**
