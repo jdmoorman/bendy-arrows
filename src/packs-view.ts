@@ -664,7 +664,8 @@ export class PacksView {
           xMarks,
           highlight: fresh,
           focusCells: f.kind === 'hint' ? new Set(f.focus) : undefined,
-          faint: f.phantom?.length ? new Set(f.phantom) : undefined,
+          focusCheckerboard: f.kind === 'hint' && f.rule === 'balance',
+          trial: f.phantom?.length ? new Set(f.phantom) : undefined,
           errorCells: f.broken?.length ? new Set(f.broken) : undefined,
         });
         shown = new Set([...segments, ...xMarks]);
