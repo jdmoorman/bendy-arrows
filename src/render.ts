@@ -186,7 +186,9 @@ export function renderBoard(svg: SVGSVGElement, p: Puzzle, o: RenderOptions = {}
   for (let e = 0; e < E; e++) {
     if (p.walls.has(e)) continue;
     const [x1, y1, x2, y2] = borderLine(e);
-    parts.push(line(x1, y1, x2, y2, 'grid-line'));
+    // Borders between two focus tiles take the highlight's tint, so the area reads as one.
+    const inFocus = !!o.focusCells && edgeCells(p, e).every((c) => o.focusCells!.has(c));
+    parts.push(line(x1, y1, x2, y2, inFocus ? 'grid-line focus' : 'grid-line'));
   }
   parts.push('</g>');
 

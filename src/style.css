@@ -281,6 +281,10 @@ a.btn {
   stroke: var(--grid-line);
   stroke-width: 2;
 }
+/* Between two highlighted tiles: tinted with the highlight, as the tiles are. */
+.grid-line.focus {
+  stroke: color-mix(in srgb, var(--hint-edge) 45%, var(--grid-line));
+}
 
 /* Column letters and row numbers around the board. */
 .coords text {
