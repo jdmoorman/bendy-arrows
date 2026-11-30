@@ -109,7 +109,7 @@ describe('solve', () => {
       expect(r.solutions.length, ctx).toBe(expected);
       for (const s of r.solutions) expect(checkSolution(p, s).solved, ctx).toBe(true);
     }
-  });
+  }, 30_000); // (about 5 s alone; more with the other test files running)
 });
 
 describe('samples', async () => {

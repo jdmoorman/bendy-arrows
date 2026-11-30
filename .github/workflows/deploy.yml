@@ -29,6 +29,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Magic runs the native builders as wasm, committed so the app needs no Rust to build:
+      # rebuild it and fail if the committed one is out of date with native/.
+      - run: rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+      - run: npm run build:wasm
+      - name: Check src/wasm/builder.wasm is up to date
+        run: git diff --quiet src/wasm/builder.wasm || { echo "::error::src/wasm/builder.wasm is out of date with native/; run npm run build:wasm and commit it"; exit 1; }
       - run: npm test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v5

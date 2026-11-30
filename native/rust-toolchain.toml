@@ -1,0 +1,7 @@
+# Pinned so the wasm built here (src/wasm/builder.wasm) matches the one CI rebuilds.
+# Raising it: change both this and the version in .github/workflows/deploy.yml, then
+# `npm run build:wasm` and commit the wasm.
+[toolchain]
+channel = "1.100.1"
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"
