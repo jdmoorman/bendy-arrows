@@ -1,6 +1,6 @@
 import type { Place } from './build';
 import { decodePuzzle, encodePuzzle } from './codec';
-import { generateInBackground, type GeneratorRun } from './generator-client';
+import { checkBoardInBackground, generateInBackground, type GeneratorRun } from './generator-client';
 import type { Near } from './generator.worker';
 import { randomSeed } from './generator';
 import { DIFFICULTIES, DIFFICULTY_NAMES, type Difficulty } from './difficulty';
@@ -20,12 +20,6 @@ export interface NewPuzzleContext {
 
 /** The difficulties as players see them on level cards (see difficulty.ts). */
 const DIFFS: [Difficulty, string][] = DIFFICULTIES.map((d) => [d, DIFFICULTY_NAMES[d]]);
-/** What a puzzle is built as, hint by hint (see build.ts). */
-type Builder = 'oneshot' | 'classic';
-const BUILDERS: [Builder, string][] = [
-  ['oneshot', 'One-shot'],
-  ['classic', 'Classic'],
-];
 const PLACES: [Place, string][] = [
   ['black', 'Tiles'],
   ['walls', 'Walls'],
@@ -33,16 +27,14 @@ const PLACES: [Place, string][] = [
 ];
 
 /** The last-used options (the size comes from the sheet's size picker). */
-type Saved = { builder: Builder; target: Difficulty; place: Place; blackNear: boolean };
+type Saved = { target: Difficulty; place: Place };
 
 function savedOptions(storage: Storage): Saved {
   const o = storage.loadGeneratorOptions() ?? {};
   const oneOf = <T extends string>(v: unknown, list: [T, string][], d: T): T => (list.some(([k]) => k === v) ? (v as T) : d);
   return {
-    builder: oneOf(o.builder, BUILDERS, 'oneshot'),
     target: oneOf(o.target, DIFFS, 'easy'),
     place: oneOf(o.place, PLACES, 'black'),
-    blackNear: o.blackNear === true,
   };
 }
 
@@ -63,20 +55,6 @@ function segmented<T extends string>(label: string, options: [T, string][], valu
   });
   group.append(...buttons);
   return group;
-}
-
-/** A labelled on/off switch. */
-function switchRow(title: string, note: string, value: boolean, onChange: (v: boolean) => void): HTMLElement {
-  const row = el('label', 'switch-row');
-  const text = el('span', 'switch-text');
-  text.append(document.createTextNode(title), Object.assign(el('small'), { textContent: note }));
-  const input = el('input', 'switch') as HTMLInputElement;
-  input.type = 'checkbox';
-  input.setAttribute('role', 'switch');
-  input.checked = value;
-  input.addEventListener('change', () => onChange(input.checked));
-  row.append(text, input);
-  return row;
 }
 
 function sizePicker(w: number, h: number, min: number, max: number, onChange: (w: number, h: number) => void) {
@@ -135,10 +113,6 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const save = () => ctx.storage.saveGeneratorOptions(o);
   // --- Built hint by hint ---
   const obstacles = ctx.current.walls.size + ctx.current.blocked.size;
-  const nearRow = switchRow('Tiles beside kept ones', 'Let new black tiles touch the kept walls and tiles (corners too)', o.blackNear, (v) => {
-    o.blackNear = v;
-    save();
-  });
   const options = [
     el('p', 'field-label', 'Difficulty'),
     segmented('Difficulty', DIFFS, o.target, (v) => {
@@ -150,9 +124,9 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       o.place = v;
       save();
     }),
-    nearRow,
   ];
-  nearRow.classList.toggle('hidden', obstacles === 0);
+  // A one-shot or a classic, as the board is set.
+  const builder = ctx.current.oneShot ? ('oneshot' as const) : ('classic' as const);
 
   const seedInput = el('input', 'text-input seed-input') as HTMLInputElement;
   seedInput.inputMode = 'numeric';
@@ -199,13 +173,12 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     seedInput.value = String(seed);
     const wanted = [o.target];
     const request = {
-      build: o.builder,
+      build: builder,
       w: ctx.current.w,
       h: ctx.current.h,
       target: o.target,
       place: o.place,
       fixed: obstacles > 0 ? encodePuzzle({ ...ctx.current, endpoints: [], oneShot: false }) : undefined,
-      blackNear: o.blackNear,
       seed,
     };
     near = null;
@@ -238,20 +211,41 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   });
 
   body.append(
-    segmented('Builder', BUILDERS, o.builder, (v) => {
-      o.builder = v;
-      save();
-    }),
-    el('p', 'field-label', `Builds a ${ctx.current.w}×${ctx.current.h} puzzle${obstacles ? ` around the ${obstacles} wall${obstacles === 1 ? ' or tile' : 's and tiles'} on the board, which stay` : ''}.`),
+    el('p', 'field-label', `Builds a ${ctx.current.w}×${ctx.current.h} ${ctx.current.oneShot ? 'one-shot' : 'classic puzzle'}${obstacles ? ` around the ${obstacles} wall${obstacles === 1 ? ' or tile' : 's and tiles'} on the board, which stay` : ''}.`),
     ...options,
     el('p', 'field-label', 'Seed (the same options and seed always give the same puzzle)'),
     seedRow,
     status,
     genRow,
   );
+  // Refuse a board no ends give a path on: check it before Generate is offered.
+  let check: { cancel(): void } | null = null;
+  if (obstacles > 0) {
+    genBtn.disabled = true;
+    status.innerHTML = '<span class="spinner" aria-hidden="true"></span> Checking the board…';
+    const c = checkBoardInBackground(ctx.current);
+    check = c;
+    c.result.then(
+      (problem) => {
+        check = null;
+        if (problem) status.textContent = `Magic can’t build on this board: ${problem}`;
+        else {
+          status.textContent = '';
+          genBtn.disabled = false;
+        }
+      },
+      (err: Error) => {
+        check = null;
+        if (err.name !== 'AbortError') status.textContent = err.message;
+      },
+    );
+  }
+
   return {
     el: body,
     stop() {
+      check?.cancel();
+      check = null;
       run?.cancel();
       run = null;
     },

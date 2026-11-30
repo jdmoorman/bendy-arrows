@@ -20,7 +20,7 @@ export function generateInBackground(opts: BuildRequest, onProgress?: (attempt: 
     const m = ev.data;
     if (m.type === 'progress') return onProgress?.(m.attempt, m.near);
     worker.terminate();
-    if (m.type === 'removable' || m.type === 'simplified' || m.type === 'filled') settle.reject(new Error('Unexpected reply.'));
+    if (m.type === 'removable' || m.type === 'simplified' || m.type === 'filled' || m.type === 'checked') settle.reject(new Error('Unexpected reply.'));
     else if (m.type === 'done') settle.resolve({ puzzle: decodePuzzle(m.code), difficulty: m.difficulty, seed: m.seed });
     else settle.reject(new Error(m.message));
   };
@@ -98,5 +98,17 @@ export function simplifyInBackground(p: Puzzle, goal: SimplifyGoal, opts: LogicO
     { simplify: encodePuzzle(p), goal, seed: Math.floor(Math.random() * 2 ** 31), opts },
     (m) => (m.type !== 'simplified' ? undefined : 'failure' in m ? m.failure : decodePuzzle(m.code)),
     'Simplifying failed.',
+  );
+}
+
+/**
+ * Why no build can keep the walls and black tiles of `p`: no ends on the frame give a path
+ * through every open tile (with the black tiles a build adds to even the colours). Null: some do.
+ */
+export function checkBoardInBackground(p: Puzzle): { result: Promise<string | null>; cancel(): void } {
+  return askWorker<string | null>(
+    { check: encodePuzzle({ ...p, endpoints: [], oneShot: false }) },
+    (m) => (m.type === 'checked' ? m.problem : undefined),
+    'Checking the board failed.',
   );
 }

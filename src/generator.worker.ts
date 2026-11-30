@@ -13,6 +13,7 @@ export type GeneratorMessage =
   | { type: 'simplified'; failure: GoalFailure }
   | { type: 'filled'; code: string; status: 'unique' | 'multiple'; unchecked: number }
   | { type: 'filled'; failure: 'none' | 'aborted' }
+  | { type: 'checked'; problem: string | null }
   | { type: 'error'; message: string };
 
 /**
@@ -32,6 +33,8 @@ export type GeneratorRequest =
   | { removable: string; goal: SimplifyGoal; opts: LogicOptions; rules?: RuleId[] }
   | { simplify: string; goal: SimplifyGoal; seed: number; opts: LogicOptions; rules?: RuleId[] }
   | { fill: string; drawn: number[] }
+  /** Why no build can keep this board's walls and black tiles (no ends give a path), or null. */
+  | { check: string }
   | BuildRequest;
 
 /**
@@ -52,11 +55,8 @@ export interface BuildRequest {
 }
 
 function build(d: BuildRequest): GeneratorMessage {
+  // The editor checks `fixed` first ({ check }).
   const template = d.fixed ? decodePuzzle(d.fixed) : null;
-  if (template) {
-    const problem = templateProblem(template, d.blackNear);
-    if (problem) return { type: 'error', message: problem };
-  }
   const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined };
   const make = d.build === 'oneshot' ? buildOneShot : buildClassic;
   // Seeds until one rates the target (a build can end outside its band); the nearest so far
@@ -81,6 +81,10 @@ const ctx = self as unknown as DedicatedWorkerGlobalScope;
 ctx.onmessage = (ev: MessageEvent<GeneratorRequest>) => {
   try {
     const d = ev.data;
+    if ('check' in d) {
+      ctx.postMessage({ type: 'checked', problem: templateProblem(decodePuzzle(d.check)) } satisfies GeneratorMessage);
+      return;
+    }
     if ('fill' in d) {
       const q = fillWalls(decodePuzzle(d.fill), d.drawn);
       ctx.postMessage((typeof q === 'string' ? { type: 'filled', failure: q } : { type: 'filled', code: encodePuzzle(q.puzzle), status: q.status, unchecked: q.unchecked }) satisfies GeneratorMessage);
