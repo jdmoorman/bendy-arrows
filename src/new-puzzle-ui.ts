@@ -182,7 +182,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   rangeRow.append(el('span', 'field-label', 'Points'), loInput, el('span', 'field-label', 'to'), hiInput);
   rangeRow.classList.toggle('hidden', o.target !== 'custom');
   const options = [
-    el('p', 'field-label', 'Difficulty (points under each)'),
+    el('p', 'field-label', 'Desired difficulty<span class="field-sub">Point range</span>'),
     difficulty,
     rangeRow,
     el('p', 'field-label', 'Puts on'),

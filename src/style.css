@@ -953,6 +953,11 @@ img.icon {
   color: var(--text-muted);
   font-size: 0.9rem;
 }
+/* A smaller line under a label. */
+.field-sub {
+  display: block;
+  font-size: 0.75rem;
+}
 
 .text-input {
   min-height: var(--tap);
