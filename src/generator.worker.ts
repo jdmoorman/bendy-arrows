@@ -1,11 +1,11 @@
 /// <reference lib="webworker" />
-import { buildClassic, buildOneShot, fixedOf, templateProblem, type Place } from './build';
+import { band, buildClassic, buildOneShot, fixedOf, templateProblem, type BuildResult, type Place } from './build';
 import { decodePuzzle, encodePuzzle } from './codec';
 import { fillWalls, goalFailure, removableObstacles, simplifyPuzzle, type Difficulty, type GoalFailure, type SimplifyGoal } from './generator';
 import type { LogicOptions, RuleId } from './logic';
 
 export type GeneratorMessage =
-  | { type: 'progress'; attempt: number }
+  | { type: 'progress'; attempt: number; near?: Near }
   | { type: 'done'; code: string; difficulty: Difficulty; attempts: number; seed?: number }
   | { type: 'removable'; walls: number[]; blocked: number[]; pairs: [number, number][] }
   | { type: 'removable'; failure: GoalFailure }
@@ -20,6 +20,14 @@ export type GeneratorMessage =
  * meet a Simplify goal; take away every obstacle the goal doesn't need; or wall off every
  * border the unique solution doesn't cross.
  */
+/** The build nearest the target so far (when none has hit it). */
+export interface Near {
+  code: string;
+  difficulty: Difficulty;
+  points: number;
+  seed: number;
+}
+
 export type GeneratorRequest =
   | { removable: string; goal: SimplifyGoal; opts: LogicOptions; rules?: RuleId[] }
   | { simplify: string; goal: SimplifyGoal; seed: number; opts: LogicOptions; rules?: RuleId[] }
@@ -52,11 +60,21 @@ function build(d: BuildRequest): GeneratorMessage {
   }
   const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined };
   const make = d.build === 'oneshot' ? buildOneShot : buildClassic;
+  // Seeds until one rates the target (a build can end outside its band); else the nearest.
+  const [lo, hi] = band(d.target);
+  const off = (points: number) => (points < lo ? lo - points : Math.max(0, points - hi));
+  let near: { r: BuildResult; seed: number; tries: number } | null = null;
   for (let i = 0; i < d.tries; i++) {
-    if (i > 0) ctx.postMessage({ type: 'progress', attempt: i + 1 } satisfies GeneratorMessage);
+    if (i > 0) {
+      const n = near && { code: encodePuzzle(near.r.puzzle), difficulty: near.r.difficulty, points: near.r.points, seed: near.seed };
+      ctx.postMessage({ type: 'progress', attempt: i + 1, ...(n ? { near: n } : {}) } satisfies GeneratorMessage);
+    }
     const r = make(o, d.seed + i);
-    if (r) return { type: 'done', code: encodePuzzle(r.puzzle), difficulty: r.difficulty, attempts: i + 1, seed: d.seed + i };
+    if (!r) continue;
+    if (r.difficulty === d.target) return { type: 'done', code: encodePuzzle(r.puzzle), difficulty: r.difficulty, attempts: i + 1, seed: d.seed + i };
+    if (!near || off(r.points) < off(near.r.points)) near = { r, seed: d.seed + i, tries: i + 1 };
   }
+  if (near) return { type: 'done', code: encodePuzzle(near.r.puzzle), difficulty: near.r.difficulty, attempts: d.tries, seed: near.seed };
   return { type: 'error', message: `No puzzle in ${d.tries} tries. Try other options or a smaller board.` };
 }
 

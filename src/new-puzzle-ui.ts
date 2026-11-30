@@ -1,6 +1,7 @@
 import type { Place } from './build';
-import { encodePuzzle } from './codec';
+import { decodePuzzle, encodePuzzle } from './codec';
 import { generateInBackground, type GeneratorRun } from './generator-client';
+import type { Near } from './generator.worker';
 import { randomSeed } from './generator';
 import { DIFFICULTIES, DIFFICULTY_NAMES, type Difficulty } from './difficulty';
 import { ICONS } from './icons';
@@ -226,13 +227,25 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const genBtn = el('button', 'btn primary', `${ICONS.step}<span>Generate</span>`);
 
   const cancelBtn = el('button', 'btn hidden', '<span>Cancel</span>');
+  // While seeds miss the difficulty: stop and take the nearest so far.
+  const keepBtn = el('button', 'btn hidden', '<span>Keep closest</span>');
+  let near: { near: Near; wanted: Difficulty[] } | null = null;
   const genRow = el('div', 'sheet-row');
-  genRow.append(cancelBtn, genBtn);
+  genRow.append(cancelBtn, keepBtn, genBtn);
 
   const busy = (on: boolean) => {
     genBtn.disabled = on;
     cancelBtn.classList.toggle('hidden', !on);
+    keepBtn.classList.toggle('hidden', !on || !near);
   };
+  keepBtn.addEventListener('click', () => {
+    if (!near) return;
+    const { near: n, wanted } = near;
+    run?.cancel();
+    run = null;
+    sheet.close();
+    ctx.onGenerated(decodePuzzle(n.code), { seed: n.seed, difficulty: n.difficulty, wanted });
+  });
   cancelBtn.addEventListener('click', () => {
     run?.cancel();
     run = null;
@@ -255,10 +268,19 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       seed,
       tries: BUILD_TRIES,
     };
+    near = null;
     busy(true);
-    status.innerHTML = '<span class="spinner" aria-hidden="true"></span> Generating…';
-    const thisRun = generateInBackground(request, (attempt) => {
-      if (attempt > 1) status.innerHTML = `<span class="spinner" aria-hidden="true"></span> Generating… (try ${attempt})`;
+    const spin = '<span class="spinner" aria-hidden="true"></span>';
+    status.innerHTML = `${spin} Generating…`;
+    const thisRun = generateInBackground(request, (attempt, n) => {
+      if (run !== thisRun) return;
+      if (n) near = { near: n, wanted };
+      keepBtn.classList.toggle('hidden', !near);
+      status.innerHTML = `${spin} Generating… (try ${attempt} of ${BUILD_TRIES})`;
+      if (near) {
+        const d = near.near;
+        status.append(document.createElement('br'), `No ${DIFFICULTY_NAMES[o.target].toLowerCase()} yet. Closest so far: ${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed}).`);
+      }
     });
     run = thisRun;
     try {

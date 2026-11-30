@@ -1,7 +1,7 @@
 import { decodePuzzle, encodePuzzle } from './codec';
 import { type Difficulty, type FillResult, type GoalFailure, type SimplifyGoal } from './generator';
 import type { LogicOptions, RuleId } from './logic';
-import type { BuildRequest, GeneratorMessage, GeneratorRequest } from './generator.worker';
+import type { BuildRequest, GeneratorMessage, GeneratorRequest, Near } from './generator.worker';
 import type { Puzzle } from './model';
 
 export interface GeneratorRun {
@@ -11,14 +11,14 @@ export interface GeneratorRun {
 }
 
 /** Generate a puzzle in a background worker so the page stays responsive. */
-export function generateInBackground(opts: BuildRequest, onProgress?: (attempt: number) => void): GeneratorRun {
+export function generateInBackground(opts: BuildRequest, onProgress?: (attempt: number, near?: Near) => void): GeneratorRun {
   const worker = new Worker(new URL('./generator.worker.ts', import.meta.url), { type: 'module' });
   type Done = Awaited<GeneratorRun['result']>;
   let settle!: { resolve: (r: Done) => void; reject: (e: Error) => void };
   const result = new Promise<Done>((resolve, reject) => (settle = { resolve, reject }));
   worker.onmessage = (ev: MessageEvent<GeneratorMessage>) => {
     const m = ev.data;
-    if (m.type === 'progress') return onProgress?.(m.attempt);
+    if (m.type === 'progress') return onProgress?.(m.attempt, m.near);
     worker.terminate();
     if (m.type === 'removable' || m.type === 'simplified' || m.type === 'filled') settle.reject(new Error('Unexpected reply.'));
     else if (m.type === 'done') settle.resolve({ puzzle: decodePuzzle(m.code), difficulty: m.difficulty, seed: m.seed });
