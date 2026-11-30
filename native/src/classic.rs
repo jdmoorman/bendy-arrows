@@ -124,7 +124,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
     }
     let ends = p.endpoint_cells();
     let (mut hc, mut st) = run(&p);
-    why(seed, &format!("start: {} lines, {} points, stuck {}", st.segs.len(), hc.points, hc.stuck));
+    why(seed, &format!("start: {} lines, {} points, stuck {} {}", st.segs.len(), hc.points, hc.stuck, crate::codec::encode(&p, 0)));
     for _ in 0..2 * p.edge_count() {
         if !hc.stuck {
             break;
@@ -246,7 +246,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
             why(seed, &format!("no placement at {} lines, {} points", st.segs.len(), hc.points));
             return None;
         };
-        why(seed, &format!("step: {} lines, {} points", q_st.segs.len(), q_hc.points));
+        why(seed, &format!("step: {} lines, {} points {}", q_st.segs.len(), q_hc.points, crate::codec::encode(&q, 0)));
         p = q;
         hc = q_hc;
         st = q_st;
