@@ -1,3 +1,5 @@
+import type { Place } from './build';
+import { encodePuzzle } from './codec';
 import { generateInBackground, type GeneratorRun } from './generator-client';
 import { randomSeed, type ClueKind, type GenOptions } from './generator';
 import { DIFFICULTIES, DIFFICULTY_NAMES, type Difficulty } from './difficulty';
@@ -15,8 +17,11 @@ export interface NewPuzzleContext {
   /** Size of the puzzle being edited; the sheet starts at this size. */
   w: number;
   h: number;
+  /** The puzzle being edited: a build can keep its walls and black tiles. */
+  current: Puzzle;
   onBlank(w: number, h: number): void;
-  onGenerated(p: Puzzle, info: { options: GenOptions; difficulty: Difficulty }): void;
+  /** `wanted`: the difficulties asked for. */
+  onGenerated(p: Puzzle, info: { seed: number; difficulty: Difficulty; wanted: Difficulty[] }): void;
 }
 
 /** The difficulties as players see them on level cards (see difficulty.ts). */
@@ -27,8 +32,27 @@ const CLUES: [ClueKind, string][] = [
   ['tiles', 'Tiles only'],
 ];
 
+/**
+ * How a puzzle is made: built hint by hint as a one-shot or a classic (see build.ts), or a
+ * random path first, then clues that leave it the only one (see generator.ts).
+ */
+type Builder = 'oneshot' | 'classic' | 'path';
+const BUILDERS: [Builder, string][] = [
+  ['oneshot', 'One-shot'],
+  ['classic', 'Classic'],
+  ['path', 'Path first'],
+];
+const PLACES: [Place, string][] = [
+  ['black', 'Tiles'],
+  ['walls', 'Walls'],
+  ['both', 'Both'],
+];
+
+/** Seeds a build tries, one after another, before giving up. */
+const BUILD_TRIES = 100;
+
 /** The last-used options (the size comes from the sheet's size picker). */
-type Saved = Omit<GenOptions, 'seed' | 'w' | 'h'>;
+type Saved = Omit<GenOptions, 'seed' | 'w' | 'h'> & { builder: Builder; target: Difficulty; place: Place; keepObstacles: boolean; blackNear: boolean };
 
 /** Choices for the obstacle limit. */
 const MAX_OBSTACLE_CHOICES = 30;
@@ -41,6 +65,11 @@ function savedOptions(storage: Storage): Saved {
     clues: oneOf(o.clues, CLUES, 'mixed'),
     minimal: typeof o.minimal === 'boolean' ? o.minimal : true,
     maxObstacles: typeof o.maxObstacles === 'number' && o.maxObstacles >= 0 ? o.maxObstacles : undefined,
+    builder: oneOf(o.builder, BUILDERS, 'oneshot'),
+    target: oneOf(o.target, DIFFS, 'easy'),
+    place: oneOf(o.place, PLACES, 'black'),
+    keepObstacles: o.keepObstacles === true,
+    blackNear: o.blackNear === true,
   };
 }
 
@@ -91,6 +120,20 @@ function segmented<T extends string>(label: string, options: [T, string][], valu
   });
   group.append(...buttons);
   return group;
+}
+
+/** A labelled on/off switch. */
+function switchRow(title: string, note: string, value: boolean, onChange: (v: boolean) => void): HTMLElement {
+  const row = el('label', 'switch-row');
+  const text = el('span', 'switch-text');
+  text.append(document.createTextNode(title), Object.assign(el('small'), { textContent: note }));
+  const input = el('input', 'switch') as HTMLInputElement;
+  input.type = 'checkbox';
+  input.setAttribute('role', 'switch');
+  input.checked = value;
+  input.addEventListener('change', () => onChange(input.checked));
+  row.append(text, input);
+  return row;
 }
 
 function sizePicker(w: number, h: number, min: number, max: number, onChange: (w: number, h: number) => void) {
@@ -182,18 +225,38 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   // --- Generate ---
   const o = savedOptions(ctx.storage);
   const save = () => ctx.storage.saveGeneratorOptions(o);
-  const minimal = el('label', 'switch-row');
-  const minimalText = el('span', 'switch-text');
-  minimalText.append(document.createTextNode('Minimal clues'), Object.assign(el('small'), { textContent: 'Remove every wall, tile and number the puzzle doesn’t need' }));
-  const minimalInput = el('input', 'switch') as HTMLInputElement;
-  minimalInput.type = 'checkbox';
-  minimalInput.setAttribute('role', 'switch');
-  minimalInput.checked = o.minimal;
-  minimalInput.addEventListener('change', () => {
-    o.minimal = minimalInput.checked;
+  const minimal = switchRow('Minimal clues', 'Remove every wall, tile and number the puzzle doesn’t need', o.minimal, (v) => {
+    o.minimal = v;
     save();
   });
-  minimal.append(minimalText, minimalInput);
+
+  // --- Built hint by hint ---
+  const obstacles = ctx.current.walls.size + ctx.current.blocked.size;
+  const sizeEl = sizeRow(picker);
+  const keepRow = switchRow('Keep this board’s walls & tiles', `Build around the ${obstacles} on the board now, at its size (${ctx.current.w}×${ctx.current.h})`, o.keepObstacles, (v) => {
+    o.keepObstacles = v;
+    save();
+    shown();
+  });
+  const nearRow = switchRow('Tiles beside kept ones', 'Let new black tiles touch the kept walls and tiles (corners too)', o.blackNear, (v) => {
+    o.blackNear = v;
+    save();
+  });
+  const keeping = () => o.builder !== 'path' && o.keepObstacles && obstacles > 0;
+  const buildOnly = [
+    el('p', 'field-label', 'Difficulty'),
+    segmented('Difficulty', DIFFS, o.target, (v) => {
+      o.target = v;
+      save();
+    }),
+    el('p', 'field-label', 'Puts on'),
+    segmented('Puts on', PLACES, o.place, (v) => {
+      o.place = v;
+      save();
+    }),
+    keepRow,
+    nearRow,
+  ];
 
   // Sparsity: at most this many walls and black tiles.
   const maxRow = el('label', 'switch-row');
@@ -208,6 +271,27 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     save();
   });
   maxRow.append(maxText, maxSelect);
+  const pathOnly = [
+    el('p', 'field-label', 'Difficulty (any of the chosen)'),
+    multiToggle('Difficulty', DIFFS, o.difficulties, (v) => {
+      o.difficulties = v;
+      save();
+    }),
+    segmented('Clues', CLUES, o.clues, (v) => {
+      o.clues = v;
+      save();
+    }),
+    minimal,
+    maxRow,
+  ];
+  // Only the builder's own options show.
+  const shown = () => {
+    for (const x of buildOnly) x.classList.toggle('hidden', o.builder === 'path');
+    for (const x of pathOnly) x.classList.toggle('hidden', o.builder !== 'path');
+    keepRow.classList.toggle('hidden', o.builder === 'path' || obstacles === 0);
+    nearRow.classList.toggle('hidden', !keeping());
+    sizeEl.classList.toggle('hidden', keeping());
+  };
 
   const seedInput = el('input', 'text-input seed-input') as HTMLInputElement;
   seedInput.inputMode = 'numeric';
@@ -237,12 +321,27 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     status.textContent = 'Cancelled.';
   });
   genBtn.addEventListener('click', async () => {
-    const seed = Number.parseInt(seedInput.value, 10);
-    const options: GenOptions = { ...o, w: size.w, h: size.h, seed: Number.isFinite(seed) ? Math.abs(seed) : randomSeed() };
-    seedInput.value = String(options.seed);
+    const typed = Number.parseInt(seedInput.value, 10);
+    const seed = Number.isFinite(typed) ? Math.abs(typed) : randomSeed();
+    seedInput.value = String(seed);
+    const wanted = o.builder === 'path' ? o.difficulties : [o.target];
+    const request =
+      o.builder === 'path'
+        ? ({ ...o, w: size.w, h: size.h, seed } satisfies GenOptions)
+        : {
+            build: o.builder,
+            w: size.w,
+            h: size.h,
+            target: o.target,
+            place: o.place,
+            fixed: keeping() ? encodePuzzle({ ...ctx.current, endpoints: [], oneShot: false }) : undefined,
+            blackNear: o.blackNear,
+            seed,
+            tries: BUILD_TRIES,
+          };
     busy(true);
     status.innerHTML = '<span class="spinner" aria-hidden="true"></span> Generating…';
-    const thisRun = generateInBackground(options, (attempt) => {
+    const thisRun = generateInBackground(request, (attempt) => {
       if (attempt > 1) status.innerHTML = `<span class="spinner" aria-hidden="true"></span> Generating… (try ${attempt})`;
     });
     run = thisRun;
@@ -251,7 +350,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       if (run !== thisRun) return;
       run = null;
       sheet.close();
-      ctx.onGenerated(r.puzzle, { options, difficulty: r.difficulty });
+      ctx.onGenerated(r.puzzle, { seed: r.seed ?? seed, difficulty: r.difficulty, wanted });
     } catch (err) {
       if (run !== thisRun) return;
       run = null;
@@ -261,23 +360,20 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   });
 
   body.append(
-    sizeRow(picker),
-    el('p', 'field-label', 'Difficulty (any of the chosen)'),
-    multiToggle('Difficulty', DIFFS, o.difficulties, (v) => {
-      o.difficulties = v;
+    segmented('Builder', BUILDERS, o.builder, (v) => {
+      o.builder = v;
       save();
+      shown();
     }),
-    segmented('Clues', CLUES, o.clues, (v) => {
-      o.clues = v;
-      save();
-    }),
-    minimal,
-    maxRow,
+    sizeEl,
+    ...buildOnly,
+    ...pathOnly,
     el('p', 'field-label', 'Seed (the same options and seed always give the same puzzle)'),
     seedRow,
     status,
     genRow,
   );
+  shown();
   return {
     el: body,
     stop() {
