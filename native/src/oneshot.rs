@@ -51,6 +51,8 @@ pub struct OneResult {
     pub points: u32,
     /// The points the build counted (the final rating may differ, as hints may change).
     pub built: u32,
+    /// The difficulty it rates (which may be outside the target's band).
+    pub tier: Difficulty,
 }
 
 /// A difficulty's points: the fewest and the most.
@@ -231,7 +233,7 @@ fn aim_cost(rand: &mut Rng, left: f64, hints_left: f64, cap: u32, lumpy: bool) -
     }
 }
 
-const PAIR_TRIES: usize = 300;
+const PAIR_TRIES: usize = 150;
 /// How often the exit goes on the side across from the tail's (else anywhere else on the frame).
 const ACROSS: f64 = 0.75;
 
@@ -446,11 +448,11 @@ pub fn one_shot(o: &OneOpts, seed: u64) -> Option<OneResult> {
         return None;
     }
     let hc = difficulty_points(&p, None, &Opts::default());
-    if hc.stuck || difficulty_of(&hc) != o.target || is_symmetric(&p) {
+    if hc.stuck || is_symmetric(&p) {
         why(seed, &format!("rated {} stuck {} (built {}) symmetric {}", hc.points, hc.stuck, at.points, is_symmetric(&p)));
         return None;
     }
-    Some(OneResult { points: hc.points, built: at.points, puzzle: p })
+    Some(OneResult { points: hc.points, built: at.points, tier: difficulty_of(&hc), puzzle: p })
 }
 
 /// The hints from the start until they stop: how far they got and the stroke's tiles.
@@ -514,8 +516,40 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             }
         }
         rand.shuffle(&mut singles);
+        // Colour balance: a stroke through every open tile alternates checkerboard colours, so
+        // (light open tiles - dark ones) must come to [one end light] + [other end light] - 1.
+        // Changes that don't bring it there can't be solved; skip them without a solve. (Not
+        // in grow mode, whose exit goes on at the end.)
+        let light = |c: usize| (c / p.w + c % p.w) % 2 == 0;
+        let tilt = |c: usize| if light(c) { 1 } else { -1 };
+        let balance: i32 = (0..n).filter(|&c| !p.blocked.has(c)).map(tilt).sum();
+        let need: Option<i32> = (!exit_last && ends.len() == 2).then(|| ends.iter().filter(|&&c| light(c)).count() as i32 - 1);
+        let balanced = |changes: &[Change]| {
+            need.map_or(true, |need| {
+                let d: i32 = changes
+                    .iter()
+                    .map(|&c| match c {
+                        Change::Black(x) => -tilt(x),
+                        Change::Open(x) => tilt(x),
+                        Change::Wall(_) => 0,
+                    })
+                    .sum();
+                balance + d == need
+            })
+        };
+        let singles_ok: Vec<Change> = singles.iter().copied().filter(|&c| balanced(&[c])).collect();
+        // Counts for ONESHOT_STATS: placements tried, legal, and rated (single, pair).
+        let tried = std::cell::Cell::new([0usize; 6]);
+        let bump = |i: usize| {
+            let mut t = tried.get();
+            t[i] += 1;
+            tried.set(t);
+        };
+        let pair_at = std::cell::Cell::new(false);
         // The board after changes, rated until stuck; None if it draws no further.
         let try_changes = |changes: &[Change]| -> Option<(Puzzle, Progress, Vec<usize>, f64)> {
+            let k = if changes.len() == 1 { 0 } else { 3 };
+            bump(k);
             let mut q = p.clone();
             for &c in changes {
                 match c {
@@ -526,10 +560,12 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
                 c.apply(&mut q);
             }
             // Opening a tile may undo hints: check it from scratch.
+            bump(k + 1);
             let fresh = LogicState::default();
             if !alive(&q, if grow { &fresh } else { &at.st }) {
                 return None;
             }
+            bump(k + 2);
             let (prog, q_tiles) = run(&q);
             if q_tiles.len() <= tiles.len() || (o.cap && prog.points > hi) {
                 return None;
@@ -552,20 +588,42 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             near
         };
         let mut hit = false;
-        for &s in &singles {
+        for &s in &singles_ok {
             if consider(try_changes(&[s]), &mut best) {
                 hit = true;
                 break;
             }
         }
         if !hit && singles.len() >= 2 && (o.pairs || best.is_none()) {
-            for _ in 0..PAIR_TRIES {
+            // Draw pairs until PAIR_TRIES of them keep the colours balanced.
+            let mut left = PAIR_TRIES;
+            for _ in 0..20 * PAIR_TRIES {
+                if left == 0 {
+                    break;
+                }
                 let i = rand.below(singles.len());
                 let j = rand.below(singles.len());
-                if i != j && consider(try_changes(&[singles[i], singles[j]]), &mut best) {
+                if i == j || !balanced(&[singles[i], singles[j]]) {
+                    continue;
+                }
+                left -= 1;
+                let had = best.as_ref().map(|b| b.3);
+                let near = consider(try_changes(&[singles[i], singles[j]]), &mut best);
+                if best.as_ref().map(|b| b.3) != had {
+                    pair_at.set(true);
+                }
+                if near {
                     break;
                 }
             }
+        }
+        if std::env::var_os("ONESHOT_STATS").is_some() {
+            let t = tried.get();
+            let chose = if best.is_none() { "none" } else if pair_at.get() { "pair" } else { "single" };
+            eprintln!(
+                "{{\"seed\":{seed},\"drawn\":{},\"open\":{open},\"points\":{},\"singles\":{},\"tried\":{},\"legal\":{},\"rated\":{},\"pairs_tried\":{},\"pairs_legal\":{},\"pairs_rated\":{},\"chose\":\"{chose}\"}}",
+                tiles.len(), at.points, singles.len(), t[0], t[1], t[2], t[3], t[4], t[5]
+            );
         }
         let Some((q, prog, q_tiles, _)) = best else {
             why(seed, &format!("no placement at {} of {} tiles, {} points", tiles.len(), open, at.points));
@@ -580,11 +638,11 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
         return None;
     }
     let hc = difficulty_points(&p, None, &Opts::default());
-    if hc.stuck || difficulty_of(&hc) != o.target || is_symmetric(&p) {
+    if hc.stuck || is_symmetric(&p) {
         why(seed, &format!("rated {} stuck {} (built {}) symmetric {}", hc.points, hc.stuck, at.points, is_symmetric(&p)));
         return None;
     }
-    Some(OneResult { points: hc.points, built: at.points, puzzle: p })
+    Some(OneResult { points: hc.points, built: at.points, tier: difficulty_of(&hc), puzzle: p })
 }
 
 /// Where a one-shot's points are spent: for each hint that costs points, the tiles the stroke

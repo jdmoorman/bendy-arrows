@@ -372,10 +372,10 @@ fn cmd_oneshot(a: &Args) {
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;
         let q = model::tall(&r.puzzle);
-        let code = codec::encode(&q, target.level());
+        let code = codec::encode(&q, r.tier.level());
         Some(format!(
-            "{{\"seed\":{},\"code\":\"{}\",\"size\":\"{}x{}\",\"difficulty\":\"{}\",\"points\":{},\"built\":{},\"black\":{},\"walls\":{}}}",
-            seed, code, q.w, q.h, target.name(), r.points, r.built, q.blocked.len(), q.walls.len()
+            "{{\"seed\":{},\"code\":\"{}\",\"size\":\"{}x{}\",\"difficulty\":\"{}\",\"target\":\"{}\",\"points\":{},\"built\":{},\"black\":{},\"walls\":{}}}",
+            seed, code, q.w, q.h, r.tier.name(), target.name(), r.points, r.built, q.blocked.len(), q.walls.len()
         ))
     }, |line| sink.line(line));
 }
