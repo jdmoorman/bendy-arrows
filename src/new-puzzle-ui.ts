@@ -125,6 +125,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       save();
     }),
   ];
+  const kept = [ctx.current.walls.size ? 'walls' : '', ctx.current.blocked.size ? 'black tiles' : ''].filter(Boolean).join(' and ');
   // A one-shot or a classic, as the board is set.
   const builder = ctx.current.oneShot ? ('oneshot' as const) : ('classic' as const);
 
@@ -211,7 +212,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   });
 
   body.append(
-    el('p', 'field-label', `Builds a ${ctx.current.w}×${ctx.current.h} ${ctx.current.oneShot ? 'one-shot' : 'classic puzzle'}${obstacles ? ` around the ${obstacles} wall${obstacles === 1 ? ' or tile' : 's and tiles'} on the board, which stay` : ''}.`),
+    el('p', 'field-label', `Builds a ${ctx.current.w}×${ctx.current.h} ${ctx.current.oneShot ? 'one-shot' : 'classic puzzle'}${obstacles ? ` around the existing ${kept} on the board` : ''}.`),
     ...options,
     el('p', 'field-label', 'Seed (the same options and seed always give the same puzzle)'),
     seedRow,
