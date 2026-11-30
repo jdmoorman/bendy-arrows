@@ -406,28 +406,8 @@ fn fixed_of(a: &Args, default: (usize, usize)) -> ((usize, usize), Option<onesho
         eprintln!("--fixed: the open tiles are cut in two");
         std::process::exit(2);
     }
-    // Pinches: a tile with only two ways on must take both (unless it's an end), so a tile those
-    // force more than two lines into, or a tile with one way on, needs an end there; each end
-    // makes up for one line at most, so with more than two to make up there's no path.
-    let ways = |c: usize| p.neighbors(c).iter().filter(|&m| !p.blocked.has(m) && !p.walls.has(p.edge_between(c, m).unwrap())).collect::<Vec<_>>();
-    let rc = |c: usize| format!("({},{})", c / p.w + 1, c % p.w + 1);
-    let mut short = 0;
-    let mut at = vec![];
-    for &c in &open {
-        let w = ways(c);
-        let forced = w.iter().filter(|&&m| ways(m).len() == 2).count();
-        let over = if w.len() <= 1 { 2 - w.len() } else { forced.saturating_sub(2) };
-        if over > 0 {
-            short += over;
-            at.push(format!("{} {}", rc(c), if w.len() <= 1 { format!("{} ways on", w.len()) } else { format!("{forced} lines forced in") }));
-        }
-    }
-    if short > 2 {
-        eprintln!("--fixed: no path goes through every open tile; pinched at (row,column) {}", at.join(", "));
-        std::process::exit(2);
-    }
-    // Then the solver, for pairs of ends on the frame (of the colours a path needs) until one has a
-    // path. Colours further off than the ends make up are evened by generated black tiles, so
+    // The solver, for pairs of ends on the frame until one has a path (only pairs of the colours a
+    // path needs: no other pair can have one). Colours further off than the ends make up are evened by generated black tiles, so
     // those boards aren't checked here.
     let light = |c: usize| (c / p.w + c % p.w) % 2 == 0;
     let tilt: i32 = open.iter().map(|&c| if light(c) { 1 } else { -1 }).sum();
