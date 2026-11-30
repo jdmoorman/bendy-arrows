@@ -1676,7 +1676,17 @@ fn clashing_border(st: &LogicState, ds: &[Ded]) -> Option<usize> {
     ds.iter().flat_map(|d| d.segs.iter().copied()).find(|&e| in_xs(e))
 }
 
+// Applying every mark of a round at once reaches the same end when nothing breaks, in fewer
+// rounds; when something does, one mark at a time finds the break hints point at.
 fn quick_run(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Option<usize>) -> (LogicState, Option<Break>) {
+    let bulk = quick_run_marks(p, start, max_rounds, tip, true);
+    if bulk.1.is_none() {
+        return bulk;
+    }
+    quick_run_marks(p, start, max_rounds, tip, false)
+}
+
+fn quick_run_marks(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Option<usize>, all_at_once: bool) -> (LogicState, Option<Break>) {
     let mut st = start.clone();
     let trial_set = Rules::of(&TRIAL_RULES);
     let def = Opts::default();
@@ -1730,6 +1740,15 @@ fn quick_run(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Option<usiz
         let Analysis::Open(ds) = &an else { break };
         if step.solved || (step.segs.is_empty() && step.xs.is_empty()) {
             break;
+        }
+        if all_at_once {
+            for &e in &step.segs {
+                st.segs.insert(e);
+            }
+            for &e in &step.xs {
+                st.xs.insert(e);
+            }
+            continue;
         }
         let cands: Vec<&Ded> = ds.iter().filter(|x| !fresh(x, &st).is_empty()).collect();
         let d = cands[simplest(&cands, &HINT_ORDER).unwrap()];
