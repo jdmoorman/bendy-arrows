@@ -235,6 +235,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         why(seed, "ran out of steps");
         return None;
     }
+    why(seed, &format!("built {} ends {:?}", crate::codec::encode(&p, 0), p.endpoints));
     if o.max && matches!(o.place, Place::Walls | Place::Both) {
         (p, hc) = tune(p, hc, st, (lo, hi), o.move_budget, &mut rand, seed);
     }
@@ -248,7 +249,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
 /// Walls taken off, put on or moved, a round at a time, while it brings a solved board's points
 /// nearer the band (lo, hi): each round the best single wall on or off, else the first of up to
 /// `budget` moves that gets nearer. Black tiles stay as they are.
-fn tune(mut p: Puzzle, mut hc: HintCount, mut st: LogicState, (lo, hi): (u32, u32), budget: usize, rand: &mut Rng, seed: u64) -> (Puzzle, HintCount) {
+pub(crate) fn tune(mut p: Puzzle, mut hc: HintCount, mut st: LogicState, (lo, hi): (u32, u32), budget: usize, rand: &mut Rng, seed: u64) -> (Puzzle, HintCount) {
     let dist = |pts: u32| if pts < lo { lo - pts } else { pts.saturating_sub(hi) };
     for round in 0.. {
         let d = dist(hc.points);

@@ -48,11 +48,14 @@ fn usage() -> ! {
                        (default top for hard and very hard, random otherwise)
       --per-line X     hints expected per line left (default 1)
       --lumpy          ask for 0-point or the dearest hints, not costs either side of the aim
-      --pairs          try pairs of placements whenever no single one gives the aim
       --stepwise       judge placements by the next hint alone (default: rate the whole
                        board until the hints stop, against the target's share)
       --overshoot X    aim X times the target at the start, easing to it by the end (default 1)
       --pair-budget N  pairs tried each step until N let the stroke draw further (default 25)
+      --marginal       with walls (--place walls|both): each step the placement gaining the most
+                       points per tile gained, then walls taken off, put on or moved until the
+                       points are in the band
+      --move-budget N  as classic (default 300)
       --cap            turn down placements taking the points past the band (only the finished
                        board must be in it otherwise)
       --count, --seed, --out as gen
@@ -63,11 +66,14 @@ fn usage() -> ! {
       --aim top|random as oneshot
       --overshoot X    as oneshot (default 1)
       --pair-budget N  pairs tried when no single clue draws further (default 25)
-      --build share|max  share: each clue nearest the target's share of points (default);
+      --build share|max  share: each clue nearest the target's share of points (default
+                       with black tiles only);
                        max: the dearest of --sample N clues that draw further (default 30),
-                       then walls taken off, put on or moved until it's in the band
+                       then walls taken off, put on or moved until it's in the band (default
+                       with walls)
       --score total|density|marginal  max: what to take the most of: the board's points, points
-                       per line drawn, or points gained per line gained (default total)
+                       per line drawn, or points gained per line gained (default marginal with
+                       walls, which tuning needs, else total)
       --move-budget N  wall moves tried in a tuning round when no single wall helps (default 300)
       --count, --seed, --out as gen
   show [codes…]        draw puzzles as text: ### black tiles, | and --- walls, arrows the ends
@@ -385,7 +391,11 @@ fn cmd_oneshot(a: &Args) {
     };
     let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
     let hints_per_line = a.get("per-line").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage()));
-    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), pairs: a.has("pairs"), whole: !a.has("stepwise"), overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())) };
+    if a.has("marginal") && !matches!(place, oneshot::Place::Walls | oneshot::Place::Both) {
+        eprintln!("--marginal needs walls to tune: --place walls or both");
+        std::process::exit(2);
+    }
+    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), whole: !a.has("stepwise"), overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())) };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;
@@ -456,9 +466,15 @@ fn cmd_classic(a: &Args) {
         _ => usage(),
     };
     let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
+    // Marginal builds overshoot, and only walls can be tuned back.
+    let walls = matches!(place, oneshot::Place::Walls | oneshot::Place::Both);
+    if a.get("score") == Some("marginal") && !walls {
+        eprintln!("--score marginal needs walls to tune: --place walls or both");
+        std::process::exit(2);
+    }
     let o = ClassicOpts { w, h, target, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())),
-        max: match a.get("build").unwrap_or("share") { "share" => false, "max" => true, _ => usage() },
-        score: match a.get("score").unwrap_or("total") { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
+        max: match a.get("build").unwrap_or(if walls { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
+        score: match a.get("score").unwrap_or(if walls { "marginal" } else { "total" }) { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),
         move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())) };
     let sink = Sink::new(a.get("out"));

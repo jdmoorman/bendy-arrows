@@ -5,7 +5,8 @@
 //! the side across from it. Each placement is picked
 //! at random from those whose next hint costs what the points budget asks for.
 
-use crate::difficulty::{difficulty_of, difficulty_points, hint_points, Difficulty};
+use crate::classic::tune;
+use crate::difficulty::{difficulty_of, difficulty_points, hint_points, hint_run, Difficulty};
 use crate::generator::{port_for, Rng};
 use crate::logic::{find_stroke_hint, stroke_from, Hint, LogicState, Opts, Rule, STROKE_HINT_ORDER};
 use crate::model::{is_symmetric, OSet, Puzzle, Side};
@@ -34,13 +35,16 @@ pub struct OneOpts {
     pub hints_per_line: f64,
     /// Ask for 0 or the dearest hint the cap allows (else the two costs either side of the aim).
     pub lumpy: bool,
-    /// Try pairs whenever no single placement gives the aim (else only when none is usable).
-    pub pairs: bool,
     /// Judge each placement by rating the board from the start until the hints stop, against
     /// the target's share for the stroke drawn by then (else hint by hint, by `aim_cost`).
     pub whole: bool,
     /// What the target is scaled by at the start of a whole-board build (1: not at all).
     pub overshoot: f64,
+    /// Whole, with walls: each step the placement gaining the most points per tile gained,
+    /// then walls taken off, put on or moved until the points are in the band.
+    pub marginal: bool,
+    /// Wall moves tried in a tuning round when no single wall gets closer.
+    pub move_budget: usize,
     /// Pairs tried each step (nearest the head first) until this many let the stroke draw further.
     pub pair_budget: usize,
     /// Turn down placements that take the points past the top of the band (otherwise a later
@@ -413,8 +417,8 @@ pub fn one_shot(o: &OneOpts, seed: u64) -> Option<OneResult> {
                 break;
             }
         }
-        // No single placement is usable (or, with `pairs`, none gives the aim): try pairs.
-        if !hit && (best.is_none() || o.pairs) && singles.len() >= 2 {
+        // No single placement gives the aim: try pairs.
+        if !hit && singles.len() >= 2 {
             for _ in 0..PAIR_TRIES {
                 let i = rand.below(singles.len());
                 let j = rand.below(singles.len());
@@ -570,6 +574,10 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
         // A tile as [row, column], counting from 1.
         let at_rc = |c: usize| format!("[{},{}]", c / p.w + 1, c % p.w + 1);
         let mut log: Vec<String> = vec![];
+        let share_at = |drawn: usize, open: usize| {
+            let f = drawn as f64 / open.max(want_open) as f64;
+            total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f
+        };
         // The board after changes, rated until stuck; None if it draws no further.
         let try_changes = |changes: &[Change]| -> Option<(Puzzle, Progress, Vec<usize>, f64)> {
             let k = if changes.len() == 1 { 0 } else { 3 };
@@ -601,16 +609,19 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             let q_open = q.n() - q.blocked.len();
             // The target scaled by `overshoot` at the start, easing down to the target itself
             // by the end, then taken in proportion to the stroke drawn.
-            let f = q_tiles.len() as f64 / q_open.max(want_open) as f64;
-            let share = total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f;
-            let off = (prog.points as f64 - share).abs();
+            let share = share_at(q_tiles.len(), q_open);
+            let off = if o.marginal {
+                -(prog.points as f64 - at.points as f64) / (q_tiles.len() - tiles.len()) as f64
+            } else {
+                (prog.points as f64 - share).abs()
+            };
             stage.set((3, off));
             Some((q, prog, q_tiles, off))
         };
         let mut best: Option<(Puzzle, Progress, Vec<usize>, f64)> = None;
         let consider = |cand: Option<(Puzzle, Progress, Vec<usize>, f64)>, best: &mut Option<(Puzzle, Progress, Vec<usize>, f64)>| -> bool {
             let Some(cand) = cand else { return false };
-            let near = cand.3 <= 0.5;
+            let near = !o.marginal && cand.3 <= 0.5;
             if best.as_ref().map_or(true, |b| cand.3 < b.3) {
                 *best = Some(cand);
                 *chosen.borrow_mut() = last.borrow().clone();
@@ -624,7 +635,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
                 break;
             }
         }
-        if !hit && singles.len() >= 2 && (o.pairs || best.is_none()) {
+        if !hit && singles.len() >= 2 {
             // The pairs keeping the colours balanced, nearest the head first, until `pair_budget`
             // of them let the stroke draw further.
             let mut pairs: Vec<(usize, usize)> = vec![];
@@ -701,7 +712,12 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
         why(seed, "ran out of steps");
         return None;
     }
-    let hc = difficulty_points(&p, None, &Opts::default());
+    let mut hc = difficulty_points(&p, None, &Opts::default());
+    if o.marginal && !hc.stuck {
+        let (lo, hi) = band(o.target);
+        let (h0, st0) = hint_run(&p, None, &Opts::default());
+        (p, hc) = tune(p, h0, st0, (lo, hi), o.move_budget, &mut rand, seed);
+    }
     if hc.stuck || is_symmetric(&p) {
         why(seed, &format!("rated {} stuck {} (built {}) symmetric {}", hc.points, hc.stuck, at.points, is_symmetric(&p)));
         return None;
