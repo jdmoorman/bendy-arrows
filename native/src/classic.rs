@@ -58,7 +58,11 @@ impl Change {
     fn apply(self, p: &mut Puzzle) {
         match self {
             Change::Black(c) => {
+                // Walls beside a black tile do nothing: they go with it.
                 p.blocked.insert(c);
+                for e in p.cell_edges(c).iter() {
+                    p.walls.remove(e);
+                }
             }
             Change::Wall(e) => {
                 p.walls.insert(e);
