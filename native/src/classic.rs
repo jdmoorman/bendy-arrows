@@ -32,6 +32,8 @@ pub struct ClassicOpts {
     pub move_budget: usize,
     /// Obstacles to start from.
     pub fixed: Option<Fixed>,
+    /// Ends to keep (ports): both, or the first with the other picked.
+    pub ends: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,19 +103,43 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
     let light = |c: usize| (c / o.w + c % o.w) % 2 == 0;
     let want = light_ends(&p);
     let frame: Vec<usize> = (0..n).filter(|&c| !p.blocked.has(c) && !ports_at(&p, c).is_empty()).collect();
-    let firsts: Vec<usize> = frame.iter().copied().filter(|&c| want == 1 || light(c) == (want == 2)).collect();
-    if firsts.is_empty() {
-        why(seed, "no open tile on the frame");
+    // Kept ends stay as they are; the rest are picked.
+    let (ga, gb) = (o.ends.first().copied(), o.ends.get(1).copied());
+    let a = match ga {
+        Some(port) => p.port_cell(port),
+        None => {
+            let firsts: Vec<usize> = frame.iter().copied().filter(|&c| want == 1 || light(c) == (want == 2)).collect();
+            if firsts.is_empty() {
+                why(seed, "no open tile on the frame");
+                return None;
+            }
+            rand.pick(&firsts)
+        }
+    };
+    let b = match gb {
+        Some(port) => p.port_cell(port),
+        None => {
+            let others: Vec<usize> = frame.iter().copied().filter(|&c| c != a && if want == 1 { light(c) != light(a) } else { light(c) == (want == 2) }).collect();
+            if others.is_empty() {
+                why(seed, "no tile on the frame for the other end");
+                return None;
+            }
+            rand.pick(&others)
+        }
+    };
+    if p.blocked.has(a) || p.blocked.has(b) {
+        why(seed, "a kept end is on a black tile");
         return None;
     }
-    let a = rand.pick(&firsts);
-    let others: Vec<usize> = frame.iter().copied().filter(|&c| c != a && if want == 1 { light(c) != light(a) } else { light(c) == (want == 2) }).collect();
-    if others.is_empty() {
-        why(seed, "no tile on the frame for the other end");
-        return None;
-    }
-    let b = rand.pick(&others);
-    p.endpoints = vec![port_for(&p, a, &mut rand), port_for(&p, b, &mut rand)];
+    let ea = match ga {
+        Some(port) => port,
+        None => port_for(&p, a, &mut rand),
+    };
+    let eb = match gb {
+        Some(port) => port,
+        None => port_for(&p, b, &mut rand),
+    };
+    p.endpoints = vec![ea, eb];
     if o.fixed.is_some() && !even_colours(&mut p, &o.fixed, &mut rand) {
         why(seed, "no black tiles even the colours");
         return None;

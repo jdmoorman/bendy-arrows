@@ -79,7 +79,7 @@ impl Fixed {
 /// Black tiles put on at random (where allowed, off the ends) to even the colours fixed black
 /// tiles leave further off than the ends make up, on a board that still has a path; false if
 /// none was found.
-pub(crate) fn even_colours(p: &mut Puzzle, fixed: &Option<Fixed>, rand: &mut Rng) -> bool {
+pub fn even_colours(p: &mut Puzzle, fixed: &Option<Fixed>, rand: &mut Rng) -> bool {
     let light = |c: usize| (c / p.w + c % p.w) % 2 == 0;
     let ends = p.endpoint_cells();
     let balance: i32 = (0..p.n()).filter(|&c| !p.blocked.has(c)).map(|c| if light(c) { 1 } else { -1 }).sum();
@@ -110,7 +110,7 @@ pub(crate) fn even_colours(p: &mut Puzzle, fixed: &Option<Fixed>, rand: &mut Rng
 /// How many of the two ends must be light for a path through every open tile: (light open tiles
 /// - dark ones) + 1, kept to 0..=2 when the open tiles are further off than the ends can make up
 /// (generated black tiles must then even them).
-pub(crate) fn light_ends(p: &Puzzle) -> i32 {
+pub fn light_ends(p: &Puzzle) -> i32 {
     let light = |c: usize| (c / p.w + c % p.w) % 2 == 0;
     let tilt: i32 = (0..p.n()).filter(|&c| !p.blocked.has(c)).map(|c| if light(c) { 1 } else { -1 }).sum();
     (tilt + 1).clamp(0, 2)
@@ -138,6 +138,8 @@ pub struct OneOpts {
     pub cap: bool,
     /// Obstacles to start from.
     pub fixed: Option<Fixed>,
+    /// Ends to keep (ports, tail first): both, or the tail with the exit picked.
+    pub ends: Vec<usize>,
 }
 
 pub struct OneResult {
@@ -269,7 +271,7 @@ pub(crate) fn black_ok(p: &Puzzle, c: usize, drawn: &[bool], ends: &[usize]) -> 
 }
 
 /// Ports on the frame beside tile `c`.
-pub(crate) fn ports_at(p: &Puzzle, c: usize) -> Vec<usize> {
+pub fn ports_at(p: &Puzzle, c: usize) -> Vec<usize> {
     let (r, col) = p.rc(c);
     let mut out = vec![];
     if r == 0 {
@@ -316,13 +318,23 @@ pub fn one_shot(o: &OneOpts, seed: u64) -> Option<OneResult> {
             }
     };
     let frame: Vec<usize> = (0..n).filter(|&c| !p.blocked.has(c) && !ports_at(&p, c).is_empty()).collect();
-    let firsts: Vec<usize> = frame.iter().copied().filter(|&c| colour_ok(c, None)).collect();
-    if firsts.is_empty() {
-        why(seed, "no open tile on the frame");
+    let tail_cell = if let Some(&port) = o.ends.first() {
+        p.endpoints = vec![port];
+        p.port_cell(port)
+    } else {
+        let firsts: Vec<usize> = frame.iter().copied().filter(|&c| colour_ok(c, None)).collect();
+        if firsts.is_empty() {
+            why(seed, "no open tile on the frame");
+            return None;
+        }
+        let c = rand.pick(&firsts);
+        p.endpoints = vec![port_for(&p, c, &mut rand)];
+        c
+    };
+    if p.blocked.has(tail_cell) {
+        why(seed, "the kept tail is on a black tile");
         return None;
     }
-    let tail_cell = rand.pick(&firsts);
-    p.endpoints = vec![port_for(&p, tail_cell, &mut rand)];
     let (side, _) = p.port_side(p.endpoints[0]);
     let across = match side {
         Side::Top => Side::Bottom,
@@ -333,7 +345,13 @@ pub fn one_shot(o: &OneOpts, seed: u64) -> Option<OneResult> {
     let len = if matches!(across, Side::Top | Side::Bottom) { w } else { h };
     let acrosses: Vec<usize> = (0..len).map(|i| p.port_id(across, i)).filter(|&q| !p.blocked.has(p.port_cell(q)) && colour_ok(p.port_cell(q), Some(tail_cell))).collect();
     let far: Vec<usize> = frame.iter().copied().filter(|&c| c != tail_cell && colour_ok(c, Some(tail_cell))).collect();
-    let port = if !acrosses.is_empty() && (far.is_empty() || rand.next() < ACROSS) {
+    let port = if let Some(&port) = o.ends.get(1) {
+        if p.blocked.has(p.port_cell(port)) {
+            why(seed, "the kept exit is on a black tile");
+            return None;
+        }
+        port
+    } else if !acrosses.is_empty() && (far.is_empty() || rand.next() < ACROSS) {
         rand.pick(&acrosses)
     } else if !far.is_empty() {
         let c = rand.pick(&far);

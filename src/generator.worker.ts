@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { buildClassic, buildOneShot, fixedOf, templateProblem, type Place } from './build';
+import { wasmBuilder, type WasmBuilder } from './builder-wasm';
 import { decodePuzzle, encodePuzzle } from './codec';
 import { fillWalls, goalFailure, removableObstacles, simplifyPuzzle, type Difficulty, type GoalFailure, type SimplifyGoal } from './generator';
 import type { LogicOptions, RuleId } from './logic';
@@ -54,7 +55,20 @@ export interface BuildRequest {
   seed: number;
 }
 
-function build(d: BuildRequest): GeneratorMessage {
+/** The native builders, loaded on the first build; null if they can't be (build.ts's then). */
+let native: Promise<WasmBuilder | null> | null = null;
+const loadNative = () =>
+  (native ??= wasmBuilder(fetch(new URL('./wasm/builder.wasm', import.meta.url))).catch((err: unknown) => {
+    console.warn('Magic: the native builders failed to load; using the slower TS ones.', err);
+    return null;
+  }));
+
+async function build(d: BuildRequest): Promise<GeneratorMessage> {
+  const wasm = d.blackNear ? null : await loadNative();
+  if (wasm) {
+    const r = wasm(d);
+    return r ? { type: 'built', seed: d.seed, ...r } : { type: 'built', seed: d.seed, none: true };
+  }
   // The editor checks `fixed` first ({ check }).
   const template = d.fixed ? decodePuzzle(d.fixed) : null;
   const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined, ends: template?.endpoints };
@@ -64,7 +78,7 @@ function build(d: BuildRequest): GeneratorMessage {
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
-ctx.onmessage = (ev: MessageEvent<GeneratorRequest>) => {
+ctx.onmessage = async (ev: MessageEvent<GeneratorRequest>) => {
   try {
     const d = ev.data;
     if ('check' in d) {
@@ -88,7 +102,7 @@ ctx.onmessage = (ev: MessageEvent<GeneratorRequest>) => {
       }
       return;
     }
-    ctx.postMessage(build(d));
+    ctx.postMessage(await build(d));
   } catch (err) {
     ctx.postMessage({ type: 'error', message: err instanceof Error ? err.message : String(err) } satisfies GeneratorMessage);
   }

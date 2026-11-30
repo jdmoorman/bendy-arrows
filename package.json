@@ -11,7 +11,8 @@
     "test": "tsc --noEmit && vitest run",
     "typecheck": "tsc --noEmit",
     "research": "vitest run --config research/vitest.config.ts",
-    "rate-levels": "vitest run --config scripts/vitest.config.ts rate-levels"
+    "rate-levels": "vitest run --config scripts/vitest.config.ts rate-levels",
+    "build:wasm": "cd native && cargo build --release --lib --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/bendy_native.wasm ../src/wasm/builder.wasm"
   },
   "devDependencies": {
     "typescript": "^5.6.3",

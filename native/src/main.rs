@@ -1,17 +1,8 @@
 //! `ba`: native solver, rater and generators for Bendy Arrows.
 
-mod classic;
-mod codec;
-mod difficulty;
-mod generator;
-mod logic;
-mod model;
-mod oneshot;
-mod pick;
 mod pool;
-mod rules;
-mod solver;
-mod strokes;
+
+use bendy_native::{classic, codec, difficulty, generator, logic, model, oneshot, pick, solver, strokes};
 
 use std::io::{BufRead, Write};
 
@@ -56,6 +47,8 @@ fn usage() -> ! {
       --black-near-fixed  let generated black tiles go beside fixed obstacles (by default none
                        shares a side or corner with a fixed black tile or touches a fixed wall,
                        ends included)
+      --keep-ends      keep the ends of --fixed's CODE too (both, or the one there with the
+                       other picked)
       --cap            turn down placements taking the points past the band (only the finished
                        board must be in it otherwise)
       --count, --seed, --out as gen
@@ -75,7 +68,7 @@ fn usage() -> ! {
                        per line drawn, or points gained per line gained (default marginal with
                        walls, which tuning needs, else total)
       --move-budget N  wall moves tried in a tuning round when no single wall helps (default 300)
-      --fixed CODE, --black-near-fixed  as oneshot
+      --fixed CODE, --black-near-fixed, --keep-ends  as oneshot
       --count, --seed, --out as gen
   show [codes…]        draw puzzles as text: ### black tiles, | and --- walls, arrows the ends
                        (the entrance pointing in, the exit out); --solution draws the path too
@@ -372,6 +365,14 @@ fn cmd_tile_strokes(a: &Args) {
     }, |line| sink.line(line));
 }
 
+/// With --keep-ends, the ends of --fixed's code (ports), to keep.
+fn kept_ends(a: &Args) -> Vec<usize> {
+    match a.get("fixed") {
+        Some(code) if a.has("keep-ends") => codec::decode(code).map(|p| p.endpoints).unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
 /// The board size and fixed obstacles: --fixed CODE takes its walls and black tiles (not its
 /// ends) as obstacles the build starts from and never changes, and its size.
 fn fixed_of(a: &Args, default: (usize, usize)) -> ((usize, usize), Option<oneshot::Fixed>) {
@@ -463,7 +464,7 @@ fn cmd_oneshot(a: &Args) {
         eprintln!("--marginal needs walls to tune: --place walls or both");
         std::process::exit(2);
     }
-    let o = OneOpts { w, h, target, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed };
+    let o = OneOpts { w, h, target, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a) };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;
@@ -582,7 +583,7 @@ fn cmd_classic(a: &Args) {
         max: match a.get("build").unwrap_or(if walls { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
         score: match a.get("score").unwrap_or(if walls { "marginal" } else { "total" }) { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),
-        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed };
+        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a) };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = classic(&o, seed)?;
