@@ -1,10 +1,11 @@
 import { band, type Place } from './build';
 import { decodePuzzle, encodePuzzle } from './codec';
-import { checkBoardInBackground, generateInBackground, type GeneratorRun } from './generator-client';
+import { checkBoardInBackground, generateInBackground, type Best, type GeneratorRun } from './generator-client';
 import type { Near } from './generator.worker';
 import { randomSeed } from './generator';
 import { DIFFICULTIES, DIFFICULTY_NAMES, difficultyOf, type Difficulty } from './difficulty';
 import { ICONS } from './icons';
+import { CRITERIA, scoreText, type Criterion } from './magic';
 import type { Puzzle } from './model';
 import { padFor, renderBoard } from './render';
 import type { Storage } from './storage';
@@ -34,7 +35,7 @@ type Target = Difficulty | 'custom';
 const MAX_POINTS = 200;
 
 /** The last-used options (the size comes from the sheet's size picker). */
-type Saved = { target: Target; place: Place; range: [number, number] };
+type Saved = { target: Target; place: Place; range: [number, number]; maximize: Criterion | 'none' };
 
 function savedOptions(storage: Storage): Saved {
   const o = storage.loadGeneratorOptions() ?? {};
@@ -45,6 +46,7 @@ function savedOptions(storage: Storage): Saved {
     target: oneOf<Target>(o.target, [...DIFFICULTIES, 'custom'], 'easy'),
     place: oneOf(o.place, PLACES.map(([k]) => k), 'black'),
     range: Array.isArray(r) && ok(r[0]) && ok(r[1]) && r[0] <= r[1] ? [r[0], r[1]] : band('hard'),
+    maximize: oneOf<Criterion | 'none'>(o.maximize, ['none', ...CRITERIA.map((c) => c.id)], 'none'),
   };
 }
 
@@ -181,6 +183,20 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const rangeRow = el('div', 'range-row points-range');
   rangeRow.append(el('span', 'field-label', 'Points'), loInput, el('span', 'field-label', 'to'), hiInput);
   rangeRow.classList.toggle('hidden', o.target !== 'custom');
+  // Among builds in the difficulty, the one with the most of this (the trial: one-shots only).
+  const maximizePicker = el('select', 'text-input maximize-picker') as HTMLSelectElement;
+  maximizePicker.setAttribute('aria-label', 'Then maximize');
+  const criteria = CRITERIA.filter((c) => ctx.current.oneShot || !c.oneShotOnly);
+  for (const [v, text] of [['none', 'Nothing'], ...criteria.map((c) => [c.id, c.id === 'sparse' ? 'Sparsity (fewest obstacles)' : `Uses of ${c.label}`])]) {
+    const opt = el('option', '', text);
+    opt.value = v;
+    maximizePicker.append(opt);
+  }
+  maximizePicker.value = criteria.some((c) => c.id === o.maximize) ? o.maximize : 'none';
+  maximizePicker.addEventListener('change', () => {
+    o.maximize = maximizePicker.value as Criterion | 'none';
+    save();
+  });
   const options = [
     el('p', 'field-label', 'Desired difficulty<span class="field-sub">Point range</span>'),
     difficulty,
@@ -190,6 +206,8 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       o.place = v;
       save();
     }),
+    el('p', 'field-label', 'Then maximize'),
+    maximizePicker,
   ];
   // A one-shot or a classic, as the board is set.
   const builder = ctx.current.oneShot ? ('oneshot' as const) : ('classic' as const);
@@ -207,27 +225,28 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const status = el('p', 'field-label gen-status');
   const genBtn = el('button', 'btn primary', `${ICONS.step}<span>Generate</span>`);
 
-  const cancelBtn = el('button', 'btn hidden', '<span>Cancel</span>');
-  // While seeds miss the difficulty, the nearest so far (its line in the status takes it).
-  let near: { near: Near; aim: string } | null = null;
+  const stopBtn = el('button', 'btn hidden', '<span>Stop</span>');
   const genRow = el('div', 'sheet-row');
-  genRow.append(cancelBtn, genBtn);
+  genRow.append(stopBtn, genBtn);
 
   const busy = (on: boolean) => {
     genBtn.disabled = on;
-    cancelBtn.classList.toggle('hidden', !on);
+    stopBtn.classList.toggle('hidden', !on);
   };
-  const keepNear = (n: Near, aim: string) => {
+  /** Stop and edit a build; `closest`: it misses the aim. */
+  const take = (b: Near, aim: string, closest: boolean) => {
     run?.cancel();
     run = null;
     sheet.close();
-    ctx.onGenerated(decodePuzzle(n.code), { seed: n.seed, difficulty: n.difficulty, points: n.points, aim, closest: true });
+    ctx.onGenerated(decodePuzzle(b.code), { seed: b.seed, difficulty: b.difficulty, points: b.points, aim, closest });
   };
-  cancelBtn.addEventListener('click', () => {
+  // Set when a run starts: what Stop leaves in the status.
+  let stopped = () => {};
+  stopBtn.addEventListener('click', () => {
     run?.cancel();
     run = null;
     busy(false);
-    status.textContent = 'Cancelled.';
+    stopped();
   });
   genBtn.addEventListener('click', async () => {
     const typed = Number.parseInt(seedInput.value, 10);
@@ -237,6 +256,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     const range = o.target === 'custom' ? o.range : undefined;
     // What was asked for, as the status and the editor's message name it.
     const aim = range ? `${rangeText(range)}-point` : DIFFICULTY_NAMES[o.target as Difficulty].toLowerCase();
+    const maximize = maximizePicker.value === 'none' ? undefined : (maximizePicker.value as Criterion);
     const request = {
       build: builder,
       w: ctx.current.w,
@@ -246,28 +266,35 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       range,
       place: o.place,
       fixed: kept ? encodePuzzle({ ...ctx.current, oneShot: false }) : undefined,
+      maximize,
       seed,
     };
-    near = null;
     busy(true);
-    const spin = '<span class="spinner" aria-hidden="true"></span>';
-    status.innerHTML = `${spin} `;
-    // The count changes with every seed; the closest line (with its link) only when it does,
-    // so a tap on the link isn't lost to a redraw.
+    const spin = el('span', 'spinner');
+    spin.setAttribute('aria-hidden', 'true');
+    // The count changes with every seed; the line with the link only when its build does, so
+    // a tap on the link isn't lost to a redraw.
     const counter = document.createTextNode('Generating…');
-    const nearLine = el('span');
-    status.append(counter, nearLine);
+    const line = el('span');
+    status.replaceChildren(spin, ' ', counter, line);
+    let tried = 0;
+    // The build the link takes (the best, else the nearest), and the newest while it's held.
+    let shown: { b: Best; hit: boolean } | null = null;
+    let latest: { b: Best; hit: boolean } | null = null;
     let pressing = false;
-    const drawNear = (d: Near) => {
-      const take = el('button', 'link-btn', `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed})`);
-      take.type = 'button';
-      take.title = 'Stop and use this puzzle';
+    const draw = (s: { b: Best; hit: boolean }) => {
+      shown = s;
+      const d = s.b;
+      const extra = maximize && d.score !== undefined ? `, ${scoreText(maximize, d.score)}` : '';
+      const link = el('button', 'link-btn', `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'}${extra} (seed ${d.seed})`);
+      link.type = 'button';
+      link.title = 'Use this puzzle';
       // Hovering the link, focusing it from the keyboard, or holding it down shows the board.
       const wrap = el('span', 'near-link');
-      wrap.append(take, nearPreview(decodePuzzle(d.code)));
+      wrap.append(link, nearPreview(decodePuzzle(d.code)));
       let timer = 0;
       let held = false;
-      take.addEventListener('pointerdown', (ev) => {
+      link.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0) return;
         pressing = true;
         held = false;
@@ -281,38 +308,40 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
         wrap.classList.remove('held');
         if (!pressing) return;
         pressing = false;
-        // A nearer build that came in meanwhile.
-        if (near && near.near.seed !== d.seed) drawNear(near.near);
+        // A better build that came in meanwhile.
+        if (latest && latest !== shown) draw(latest);
       };
-      for (const t of ['pointerup', 'pointercancel', 'pointerleave'] as const) take.addEventListener(t, release);
-      take.addEventListener('contextmenu', (ev) => ev.preventDefault());
-      take.addEventListener('click', (ev) => {
+      for (const t of ['pointerup', 'pointercancel', 'pointerleave'] as const) link.addEventListener(t, release);
+      link.addEventListener('contextmenu', (ev) => ev.preventDefault());
+      link.addEventListener('click', (ev) => {
         // Let go after a long press: only a look, not a take.
         if (held) {
           held = false;
           ev.preventDefault();
           return;
         }
-        keepNear(d, aim);
+        take(d, aim, !s.hit);
       });
-      nearLine.replaceChildren(document.createElement('br'), `No ${aim} puzzle yet. Closest so far: `, wrap, '.');
+      line.replaceChildren(document.createElement('br'), s.hit ? 'Best so far: ' : `No ${aim} puzzle yet. Closest so far: `, wrap, '.');
     };
-    const thisRun = generateInBackground(request, (tried, n) => {
+    stopped = () => {
+      spin.remove();
+      counter.textContent = `Stopped after ${tried} seed${tried === 1 ? '' : 's'}.`;
+      if (!shown) line.replaceChildren();
+    };
+    const thisRun = generateInBackground(request, (n, near, best) => {
       if (run !== thisRun) return;
-      counter.textContent = `Generating… (${tried} seed${tried === 1 ? '' : 's'} tried)`;
-      if (n && n.seed !== near?.near.seed) {
-        near = { near: n, aim };
-        // Not while the link is held down: its board stays up until let go.
-        if (!pressing) drawNear(n);
-      }
+      tried = n;
+      counter.textContent = `Generating… (${n} seed${n === 1 ? '' : 's'} tried)`;
+      const next = best ? { b: best, hit: true } : near ? { b: near, hit: false } : null;
+      if (!next || (shown && shown.hit === next.hit && shown.b.seed === next.b.seed)) return;
+      latest = next;
+      // Not while the link is held down: its board stays up until let go.
+      if (!pressing) draw(next);
     });
     run = thisRun;
     try {
-      const r = await thisRun.result;
-      if (run !== thisRun) return;
-      run = null;
-      sheet.close();
-      ctx.onGenerated(r.puzzle, { seed: r.seed, difficulty: r.difficulty, points: r.points, aim, closest: false });
+      await thisRun.result;
     } catch (err) {
       if (run !== thisRun) return;
       run = null;

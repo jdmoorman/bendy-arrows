@@ -1,12 +1,14 @@
 /// <reference lib="webworker" />
 import { buildClassic, buildOneShot, fixedOf, templateProblem, type Place } from './build';
 import { wasmBuilder, type WasmBuilder } from './builder-wasm';
+import { criterionScore, hits, type Criterion } from './magic';
 import { decodePuzzle, encodePuzzle } from './codec';
 import { fillWalls, goalFailure, removableObstacles, simplifyPuzzle, type Difficulty, type GoalFailure, type SimplifyGoal } from './generator';
 import type { LogicOptions, RuleId } from './logic';
 
 export type GeneratorMessage =
-  | { type: 'built'; seed: number; code: string; difficulty: Difficulty; points: number }
+  /** `score`: with `maximize`, for a build that hits the aim. */
+  | { type: 'built'; seed: number; code: string; difficulty: Difficulty; points: number; score?: number }
   | { type: 'built'; seed: number; none: true }
   | { type: 'removable'; walls: number[]; blocked: number[]; pairs: [number, number][] }
   | { type: 'removable'; failure: GoalFailure }
@@ -54,6 +56,8 @@ export interface BuildRequest {
   fixed?: string;
   /** Generated black tiles may go beside fixed obstacles. */
   blackNear?: boolean;
+  /** Score builds that hit the aim by this, to keep the best (generator-client.ts). */
+  maximize?: Criterion;
   seed: number;
 }
 
@@ -66,16 +70,20 @@ const loadNative = () =>
   }));
 
 async function build(d: BuildRequest): Promise<GeneratorMessage> {
+  const r = await buildOne(d);
+  if (!r) return { type: 'built', seed: d.seed, none: true };
+  const score = d.maximize && hits(d, r) ? criterionScore(decodePuzzle(r.code), d.maximize) : undefined;
+  return { type: 'built', seed: d.seed, ...r, ...(score === undefined ? {} : { score }) };
+}
+
+async function buildOne(d: BuildRequest): Promise<{ code: string; difficulty: Difficulty; points: number } | null> {
   const wasm = d.blackNear ? null : await loadNative();
-  if (wasm) {
-    const r = wasm(d);
-    return r ? { type: 'built', seed: d.seed, ...r } : { type: 'built', seed: d.seed, none: true };
-  }
+  if (wasm) return wasm(d);
   // The editor checks `fixed` first ({ check }).
   const template = d.fixed ? decodePuzzle(d.fixed) : null;
   const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, range: d.range, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined, ends: template?.endpoints };
   const r = (d.build === 'oneshot' ? buildOneShot : buildClassic)(o, d.seed);
-  return r ? { type: 'built', seed: d.seed, code: encodePuzzle(r.puzzle), difficulty: r.difficulty, points: r.points } : { type: 'built', seed: d.seed, none: true };
+  return r && { code: encodePuzzle(r.puzzle), difficulty: r.difficulty, points: r.points };
 }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;

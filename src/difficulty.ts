@@ -59,8 +59,8 @@ export function difficultyPoints(p: Puzzle, rules?: RuleId[], opts: LogicOptions
   return hintRun(p, rules, opts).count;
 }
 
-/** `difficultyPoints`, with the lines and X marks the hints got to. */
-export function hintRun(p: Puzzle, rules?: RuleId[], opts: LogicOptions = {}): { count: HintCount & { lines: number }; state: LogicState } {
+/** `difficultyPoints`, with the lines and X marks the hints got to; `seen` is given each hint's step. */
+export function hintRun(p: Puzzle, rules?: RuleId[], opts: LogicOptions = {}, seen?: (d: Deduction) => void): { count: HintCount & { lines: number }; state: LogicState } {
   const one = isOneShot(p);
   // The cheap rules first: the hint is the same, as a hint takes the simplest rule there is.
   const order = rules ?? (one ? STROKE_HINT_ORDER : HINT_ORDER);
@@ -84,6 +84,7 @@ export function hintRun(p: Puzzle, rules?: RuleId[], opts: LogicOptions = {}): {
     if (h.kind === 'solved') return done(false);
     if (h.kind !== 'deduction') return done(true);
     points += hintPoints(h.deduction);
+    seen?.(h.deduction);
   }
   return done(true);
 }
