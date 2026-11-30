@@ -42,20 +42,20 @@ fn usage() -> ! {
   oneshot              one-shots built up hint by hint from the tail (no hidden path)
       --size WxH       (default 7x7)
       --difficulty easy|medium|hard|veryhard  (default easy)
-      --place black|walls|both|grow  (default black)
-      --fill A-B       growing: share of the board to open (default 0.8-1)
+      --place black|walls|both  (default black)
       --aim top|random points to aim for: the top of the band, or random within it
                        (default top for hard and very hard, random otherwise)
-      --per-line X     hints expected per line left (default 1)
-      --lumpy          ask for 0-point or the dearest hints, not costs either side of the aim
-      --stepwise       judge placements by the next hint alone (default: rate the whole
-                       board until the hints stop, against the target's share)
       --overshoot X    aim X times the target at the start, easing to it by the end (default 1)
       --pair-budget N  pairs tried each step until N let the stroke draw further (default 25)
       --marginal       with walls (--place walls|both): each step the placement gaining the most
                        points per tile gained, then walls taken off, put on or moved until the
                        points are in the band
       --move-budget N  as classic (default 300)
+      --fixed CODE     start from the walls and black tiles of CODE (its size; not its ends),
+                       which stay as they are
+      --black-near-fixed  let generated black tiles go beside fixed obstacles (by default none
+                       shares a side or corner with a fixed black tile or touches a fixed wall,
+                       ends included)
       --cap            turn down placements taking the points past the band (only the finished
                        board must be in it otherwise)
       --count, --seed, --out as gen
@@ -75,9 +75,10 @@ fn usage() -> ! {
                        per line drawn, or points gained per line gained (default marginal with
                        walls, which tuning needs, else total)
       --move-budget N  wall moves tried in a tuning round when no single wall helps (default 300)
+      --fixed CODE, --black-near-fixed  as oneshot
       --count, --seed, --out as gen
   show [codes…]        draw puzzles as text: ### black tiles, | and --- walls, arrows the ends
-                       (the entrance pointing in, the exit out)
+                       (the entrance pointing in, the exit out); --solution draws the path too
   steps [codes…]       a one-shot's points along the stroke: each hint costing points,
                        as [tiles drawn before it, rule, points]
   pick [files…]        pick a pack from finds (codes, one per line, or on stdin)
@@ -111,7 +112,7 @@ impl Args {
             let a = &args[i];
             if let Some(name) = a.strip_prefix("--") {
                 let takes = i + 1 < args.len() && !args[i + 1].starts_with("--");
-                let boolean = matches!(name, "minimal" | "one-shot" | "greedy" | "random");
+                let boolean = matches!(name, "minimal" | "one-shot" | "greedy" | "random" | "solution");
                 if takes && !boolean {
                     flags.push((name.to_string(), args[i + 1].clone()));
                     i += 2;
@@ -371,31 +372,59 @@ fn cmd_tile_strokes(a: &Args) {
     }, |line| sink.line(line));
 }
 
+/// The board size and fixed obstacles: --fixed CODE takes its walls and black tiles (not its
+/// ends) as obstacles the build starts from and never changes, and its size.
+fn fixed_of(a: &Args, default: (usize, usize)) -> ((usize, usize), Option<oneshot::Fixed>) {
+    let Some(code) = a.get("fixed") else {
+        return (a.size(default), None);
+    };
+    let p = codec::decode(code).unwrap_or_else(|e| {
+        eprintln!("--fixed: {e}");
+        std::process::exit(2)
+    });
+    if a.get("size").is_some() && a.size(default) != (p.w, p.h) {
+        eprintln!("--fixed is {}x{}, not --size {}", p.w, p.h, a.get("size").unwrap());
+        std::process::exit(2);
+    }
+    // The open tiles must be all one piece, or no path goes through them.
+    let open: Vec<usize> = (0..p.n()).filter(|&c| !p.blocked.has(c)).collect();
+    let mut seen = vec![false; p.n()];
+    let mut stack = open.first().copied().into_iter().collect::<Vec<_>>();
+    let mut count = 0;
+    while let Some(c) = stack.pop() {
+        if std::mem::replace(&mut seen[c], true) {
+            continue;
+        }
+        count += 1;
+        for m in p.neighbors(c).iter() {
+            if !p.blocked.has(m) && !seen[m] && !p.walls.has(p.edge_between(c, m).unwrap()) {
+                stack.push(m);
+            }
+        }
+    }
+    if count < open.len() {
+        eprintln!("--fixed: the open tiles are cut in two");
+        std::process::exit(2);
+    }
+    ((p.w, p.h), Some(oneshot::Fixed::new(&p, a.has("black-near-fixed"))))
+}
+
 fn cmd_oneshot(a: &Args) {
     use oneshot::*;
-    let (w, h) = a.size((7, 7));
+    let ((w, h), fixed) = fixed_of(a, (7, 7));
     let target = difficulty::Difficulty::parse(a.get("difficulty").unwrap_or("easy")).unwrap_or_else(|| usage());
     let place = match a.get("place").unwrap_or("black") {
         "black" => Place::Black,
         "walls" => Place::Walls,
         "both" => Place::Both,
-        "grow" => Place::Grow,
         _ => usage(),
     };
-    let fill = match a.get("fill") {
-        None => (0.8, 1.0),
-        Some(s) => {
-            let (x, y) = s.split_once('-').unwrap_or((s, s));
-            (x.parse().unwrap_or_else(|_| usage()), y.parse().unwrap_or_else(|_| usage()))
-        }
-    };
     let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
-    let hints_per_line = a.get("per-line").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage()));
     if a.has("marginal") && !matches!(place, oneshot::Place::Walls | oneshot::Place::Both) {
         eprintln!("--marginal needs walls to tune: --place walls or both");
         std::process::exit(2);
     }
-    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), whole: !a.has("stepwise"), overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())) };
+    let o = OneOpts { w, h, target, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;
@@ -416,6 +445,40 @@ fn cmd_show(a: &Args) {
         let ends: Vec<(usize, Side)> = p.endpoints.iter().map(|&e| (p.port_cell(e), p.port_side(e).0)).collect();
         let end = |c: usize, side: Side| ends.iter().position(|&(x, s)| x == c && s == side);
         let arrow = |c: usize, side: Side, inward: char, outward: char| end(c, side).map(|i| if i == 0 { inward } else { outward });
+        // With --solution, the path (the first the solver finds) drawn through the tiles.
+        let mut seg = vec![false; p.edge_count()];
+        if a.has("solution") {
+            let r = solver::solve(&p, &solver::SolveOpts { max_solutions: 1, ..Default::default() });
+            match r.solutions.first() {
+                Some(sol) => sol.iter().for_each(|&e| seg[e] = true),
+                None => eprintln!("{code}: no solution found"),
+            }
+        }
+        let joined = |x: usize, y: usize| seg[p.edge_between(x, y).unwrap()];
+        // Which ways the path leaves tile t: up, down, left, right.
+        let ways = |t: usize| {
+            let (r, c) = (t / p.w, t % p.w);
+            let on = |side: Side| end(t, side).is_some() && seg.iter().any(|&b| b);
+            [
+                if r > 0 { joined(t - p.w, t) } else { on(Side::Top) },
+                if r + 1 < p.h { joined(t, t + p.w) } else { on(Side::Bottom) },
+                if c > 0 { joined(t - 1, t) } else { on(Side::Left) },
+                if c + 1 < p.w { joined(t, t + 1) } else { on(Side::Right) },
+            ]
+        };
+        let piece = |t: usize| -> String {
+            let [u, d, l, r] = ways(t);
+            let mid = match (u, d, l, r) {
+                (true, true, _, _) => '│',
+                (_, _, true, true) => '─',
+                (true, _, true, _) => '┘',
+                (true, _, _, true) => '└',
+                (_, true, true, _) => '┐',
+                (_, true, _, true) => '┌',
+                _ => ' ',
+            };
+            [if l { '─' } else { ' ' }, mid, if r { '─' } else { ' ' }].iter().collect()
+        };
         let mut out = String::new();
         for r in 0..=p.h {
             // The line above row r (or below the last row).
@@ -427,6 +490,8 @@ fn cmd_show(a: &Args) {
                     match arrow((r - 1) * p.w + c, Side::Bottom, '^', 'v') { Some('^') => " ^ ", Some(_) => " v ", None => "---" }
                 } else if p.walls.has(p.edge_between((r - 1) * p.w + c, r * p.w + c).unwrap()) {
                     "---"
+                } else if joined((r - 1) * p.w + c, r * p.w + c) {
+                    " │ "
                 } else {
                     "   "
                 };
@@ -443,10 +508,12 @@ fn cmd_show(a: &Args) {
                     arrow(t, Side::Left, '>', '<').unwrap_or('|')
                 } else if p.walls.has(p.edge_between(t - 1, t).unwrap()) {
                     '|'
+                } else if joined(t - 1, t) {
+                    '─'
                 } else {
                     ' '
                 });
-                out.push_str(if p.blocked.has(t) { "###" } else { "   " });
+                out.push_str(&if p.blocked.has(t) { "###".to_string() } else { piece(t) });
             }
             out.push(arrow(r * p.w + p.w - 1, Side::Right, '<', '>').unwrap_or('|'));
             out.push('\n');
@@ -457,7 +524,7 @@ fn cmd_show(a: &Args) {
 
 fn cmd_classic(a: &Args) {
     use classic::*;
-    let (w, h) = a.size((7, 7));
+    let ((w, h), fixed) = fixed_of(a, (7, 7));
     let target = difficulty::Difficulty::parse(a.get("difficulty").unwrap_or("easy")).unwrap_or_else(|| usage());
     let place = match a.get("place").unwrap_or("both") {
         "black" => oneshot::Place::Black,
@@ -476,7 +543,7 @@ fn cmd_classic(a: &Args) {
         max: match a.get("build").unwrap_or(if walls { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
         score: match a.get("score").unwrap_or(if walls { "marginal" } else { "total" }) { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),
-        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())) };
+        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = classic(&o, seed)?;

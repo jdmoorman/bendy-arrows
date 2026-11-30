@@ -7,8 +7,8 @@
 use crate::difficulty::{difficulty_of, hint_run, Difficulty, HintCount};
 use crate::generator::{port_for, Rng};
 use crate::logic::{LogicState, Opts};
-use crate::model::{is_symmetric, Puzzle};
-use crate::oneshot::{alive, band, black_ok, ports_at, Place};
+use crate::model::{is_symmetric, OSet, Puzzle};
+use crate::oneshot::{alive, band, black_ok, even_colours, light_ends, ports_at, Fixed, Place};
 
 #[derive(Clone, Debug)]
 pub struct ClassicOpts {
@@ -30,6 +30,8 @@ pub struct ClassicOpts {
     pub score: Score,
     /// Wall moves (one off, one on) tried in a tuning round when no single wall gets closer.
     pub move_budget: usize,
+    /// Obstacles to start from.
+    pub fixed: Option<Fixed>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,13 +57,16 @@ enum Change {
 }
 
 impl Change {
-    fn apply(self, p: &mut Puzzle) {
+    /// The change made (walls in `keep` stay).
+    fn apply(self, p: &mut Puzzle, keep: &OSet) {
         match self {
             Change::Black(c) => {
                 // Walls beside a black tile do nothing: they go with it.
                 p.blocked.insert(c);
                 for e in p.cell_edges(c).iter() {
-                    p.walls.remove(e);
+                    if !keep.has(e) {
+                        p.walls.remove(e);
+                    }
                 }
             }
             Change::Wall(e) => {
@@ -84,28 +89,42 @@ fn run(p: &Puzzle) -> (HintCount, LogicState) {
 
 pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
     let mut rand = Rng::new(seed);
-    let mut p = Puzzle::new(o.w, o.h);
+    let mut p = Fixed::start(&o.fixed, o.w, o.h);
+    let keep = o.fixed.as_ref().map_or_else(OSet::new, |f| f.walls.clone());
     let n = p.n();
     let (lo, hi) = band(o.target);
     let total = if o.aim_top { hi } else { lo + rand.below((hi - lo + 1) as usize) as u32 };
-    // The ends: two tiles on the frame, on a board that still has a path between them. A path
-    // through every tile alternates checkerboard colours, so (light tiles - dark ones) + 1 of
-    // the ends are light: both on an odd board (light corners), one on an even one.
+    // The ends: two open tiles on the frame, on a board that still has a path between them. A
+    // path through every open tile alternates checkerboard colours, so (light open tiles - dark
+    // ones) + 1 of the ends are light: both on an empty odd board (light corners), one on an
+    // even one.
     let light = |c: usize| (c / o.w + c % o.w) % 2 == 0;
-    let lights = (0..n).filter(|&c| light(c)).count() as i32;
-    let want = 2 * lights - n as i32 + 1;
-    let frame: Vec<usize> = (0..n).filter(|&c| !ports_at(&p, c).is_empty()).collect();
+    let want = light_ends(&p);
+    let frame: Vec<usize> = (0..n).filter(|&c| !p.blocked.has(c) && !ports_at(&p, c).is_empty()).collect();
     let firsts: Vec<usize> = frame.iter().copied().filter(|&c| want == 1 || light(c) == (want == 2)).collect();
+    if firsts.is_empty() {
+        why(seed, "no open tile on the frame");
+        return None;
+    }
     let a = rand.pick(&firsts);
     let others: Vec<usize> = frame.iter().copied().filter(|&c| c != a && if want == 1 { light(c) != light(a) } else { light(c) == (want == 2) }).collect();
+    if others.is_empty() {
+        why(seed, "no tile on the frame for the other end");
+        return None;
+    }
     let b = rand.pick(&others);
     p.endpoints = vec![port_for(&p, a, &mut rand), port_for(&p, b, &mut rand)];
+    if o.fixed.is_some() && !even_colours(&mut p, &o.fixed, &mut rand) {
+        why(seed, "no black tiles even the colours");
+        return None;
+    }
     if !alive(&p, &LogicState::default()) {
         why(seed, "no path between the ends");
         return None;
     }
     let ends = p.endpoint_cells();
     let (mut hc, mut st) = run(&p);
+    why(seed, &format!("start: {} lines, {} points, stuck {}", st.segs.len(), hc.points, hc.stuck));
     for _ in 0..2 * p.edge_count() {
         if !hc.stuck {
             break;
@@ -120,7 +139,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         let done: Vec<bool> = (0..n).map(|c| deg[c] >= if ends.contains(&c) { 1 } else { 2 }).collect();
         let mut singles: Vec<Change> = vec![];
         if matches!(o.place, Place::Black | Place::Both) {
-            singles.extend((0..n).filter(|&c| !p.blocked.has(c) && deg[c] == 0 && !ends.contains(&c)).map(Change::Black));
+            singles.extend((0..n).filter(|&c| !p.blocked.has(c) && deg[c] == 0 && !ends.contains(&c) && Fixed::black_allowed(&o.fixed, c)).map(Change::Black));
         }
         if matches!(o.place, Place::Walls | Place::Both) {
             singles.extend((0..p.edge_count()).filter(|&e| p.usable(e) && !st.segs.has(e) && !st.xs.has(e)).map(Change::Wall));
@@ -146,7 +165,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
                     Change::Wall(e) if !q.usable(e) => return None,
                     _ => {}
                 }
-                c.apply(&mut q);
+                c.apply(&mut q, &keep);
             }
             if !alive(&q, &st) {
                 return None;
@@ -227,6 +246,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
             why(seed, &format!("no placement at {} lines, {} points", st.segs.len(), hc.points));
             return None;
         };
+        why(seed, &format!("step: {} lines, {} points", q_st.segs.len(), q_hc.points));
         p = q;
         hc = q_hc;
         st = q_st;
@@ -237,7 +257,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
     }
     why(seed, &format!("built {} ends {:?}", crate::codec::encode(&p, 0), p.endpoints));
     if o.max && matches!(o.place, Place::Walls | Place::Both) {
-        (p, hc) = tune(p, hc, st, (lo, hi), o.move_budget, &mut rand, seed);
+        (p, hc) = tune(p, hc, st, (lo, hi), &keep, o.move_budget, &mut rand, seed);
     }
     if is_symmetric(&p) {
         why(seed, "symmetric");
@@ -248,8 +268,8 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
 
 /// Walls taken off, put on or moved, a round at a time, while it brings a solved board's points
 /// nearer the band (lo, hi): each round the best single wall on or off, else the first of up to
-/// `budget` moves that gets nearer. Black tiles stay as they are.
-pub(crate) fn tune(mut p: Puzzle, mut hc: HintCount, mut st: LogicState, (lo, hi): (u32, u32), budget: usize, rand: &mut Rng, seed: u64) -> (Puzzle, HintCount) {
+/// `budget` moves that gets nearer. Black tiles and the walls in `keep` stay as they are.
+pub(crate) fn tune(mut p: Puzzle, mut hc: HintCount, mut st: LogicState, (lo, hi): (u32, u32), keep: &OSet, budget: usize, rand: &mut Rng, seed: u64) -> (Puzzle, HintCount) {
     let dist = |pts: u32| if pts < lo { lo - pts } else { pts.saturating_sub(hi) };
     for round in 0.. {
         let d = dist(hc.points);
@@ -258,7 +278,7 @@ pub(crate) fn tune(mut p: Puzzle, mut hc: HintCount, mut st: LogicState, (lo, hi
             break;
         }
         // Walls off, and walls on edges the solution doesn't use (one there would cut it).
-        let off: Vec<usize> = p.walls.iter().collect();
+        let off: Vec<usize> = p.walls.iter().filter(|&e| !keep.has(e)).collect();
         let mut on: Vec<usize> = (0..p.edge_count()).filter(|&e| p.usable(e) && !st.segs.has(e)).collect();
         rand.shuffle(&mut on);
         let rate = |q: Puzzle| -> Option<(Puzzle, HintCount, LogicState)> {
