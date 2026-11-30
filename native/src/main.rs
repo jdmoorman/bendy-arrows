@@ -51,6 +51,7 @@ fn usage() -> ! {
       --stepwise       judge placements by the next hint alone (default: rate the whole
                        board until the hints stop, against the target's share)
       --overshoot X    aim X times the target at the start, easing to it by the end (default 1)
+      --pair-budget N  pairs tried each step until N let the stroke draw further (default 25)
       --cap            turn down placements taking the points past the band (only the finished
                        board must be in it otherwise)
       --count, --seed, --out as gen
@@ -367,7 +368,7 @@ fn cmd_oneshot(a: &Args) {
     };
     let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
     let hints_per_line = a.get("per-line").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage()));
-    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), pairs: a.has("pairs"), whole: !a.has("stepwise"), overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap") };
+    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), pairs: a.has("pairs"), whole: !a.has("stepwise"), overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())) };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;

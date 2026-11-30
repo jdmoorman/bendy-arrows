@@ -41,6 +41,8 @@ pub struct OneOpts {
     pub whole: bool,
     /// What the target is scaled by at the start of a whole-board build (1: not at all).
     pub overshoot: f64,
+    /// Pairs tried each step (nearest the head first) until this many let the stroke draw further.
+    pub pair_budget: usize,
     /// Turn down placements that take the points past the top of the band (otherwise a later
     /// placement may bring them back down, and only the finished board must be in the band).
     pub cap: bool,
@@ -245,7 +247,7 @@ fn aim_cost(rand: &mut Rng, left: f64, hints_left: f64, cap: u32, lumpy: bool) -
     }
 }
 
-const PAIR_TRIES: usize = 150;
+const PAIR_TRIES: usize = 300;
 /// How often the exit goes on the side across from the tail's (else anywhere else on the frame).
 const ACROSS: f64 = 0.75;
 
@@ -564,6 +566,9 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
         // How far the last try got: 0 not allowed, 1 unsolvable, 2 rated, 3 rated and drawing
         // further (then how far off the aim).
         let stage = std::cell::Cell::new((0u8, 0.0f64));
+        // Whether the last try's stroke still starts with the stroke drawn so far, and the best's.
+        let kept = std::cell::Cell::new(false);
+        let best_kept = std::cell::Cell::new(false);
         let stats = std::env::var_os("ONESHOT_STATS").is_some();
         // A tile as [row, column], counting from 1.
         let at_rc = |c: usize| format!("[{},{}]", c / p.w + 1, c % p.w + 1);
@@ -574,6 +579,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             bump(k);
             *last.borrow_mut() = changes.to_vec();
             stage.set((0, 0.0));
+            kept.set(false);
             let mut q = p.clone();
             for &c in changes {
                 match c {
@@ -603,6 +609,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             let share = total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f;
             let off = (prog.points as f64 - share).abs();
             stage.set((3, off));
+            kept.set(q_tiles.starts_with(&tiles));
             Some((q, prog, q_tiles, off))
         };
         let mut best: Option<(Puzzle, Progress, Vec<usize>, f64)> = None;
@@ -612,6 +619,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             if best.as_ref().map_or(true, |b| cand.3 < b.3) {
                 *best = Some(cand);
                 *chosen.borrow_mut() = last.borrow().clone();
+                best_kept.set(kept.get());
             }
             near
         };
@@ -623,8 +631,8 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             }
         }
         if !hit && singles.len() >= 2 && (o.pairs || best.is_none()) {
-            // The pairs keeping the colours balanced, in random order, until PAIR_TRIES of them
-            // have been rated.
+            // The pairs keeping the colours balanced, nearest the head first, until `pair_budget`
+            // of them let the stroke draw further.
             let mut pairs: Vec<(usize, usize)> = vec![];
             for i in 0..singles.len() {
                 for j in i + 1..singles.len() {
@@ -641,20 +649,19 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
                 (x / p.w).abs_diff(head / p.w) + (x % p.w).abs_diff(head % p.w)
             };
             pairs.sort_by_key(|&(i, j)| d(singles[i]).min(d(singles[j])));
-            let mut left = PAIR_TRIES;
+            let mut left = o.pair_budget;
             for &(i, j) in &pairs {
                 if left == 0 {
                     break;
                 }
-                let rated = tried.get()[5];
                 let had = best.as_ref().map(|b| b.3);
                 let near = consider(try_changes(&[singles[i], singles[j]]), &mut best);
                 if stats {
                     let (st, off) = stage.get();
                     let (a, b) = (singles[i].cell(&p, head), singles[j].cell(&p, head));
-                    log.push(format!("[{},{},{st},{off:.2}]", at_rc(a), at_rc(b)));
+                    log.push(format!("[{},{},{st},{off:.2},{}]", at_rc(a), at_rc(b), kept.get() as u8));
                 }
-                if tried.get()[5] > rated {
+                if stage.get().0 == 3 {
                     left -= 1;
                 }
                 if best.as_ref().map(|b| b.3) != had {
@@ -681,11 +688,11 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             let list = |v: &[Change]| v.iter().map(|c| dist(tile(c)).to_string()).collect::<Vec<_>>().join(",");
             let cells = |v: &[Change]| v.iter().map(|c| at_rc(c.cell(&p, head))).collect::<Vec<_>>().join(",");
             eprintln!(
-                "{{\"seed\":{seed},\"drawn\":{},\"open\":{open},\"points\":{},\"singles\":{},\"tried\":{},\"legal\":{},\"rated\":{},\"pairs\":{},\"pairs_tried\":{},\"pairs_legal\":{},\"pairs_rated\":{},\"chose\":\"{chose}\",\"chosen_d\":[{}],\"avail_d\":[{}],\"w\":{},\"head\":{},\"stroke\":[{}],\"chosen\":[{}],\"tries\":[{}]}}",
+                "{{\"seed\":{seed},\"drawn\":{},\"open\":{open},\"points\":{},\"singles\":{},\"tried\":{},\"legal\":{},\"rated\":{},\"pairs\":{},\"pairs_tried\":{},\"pairs_legal\":{},\"pairs_rated\":{},\"chose\":\"{chose}\",\"chosen_d\":[{}],\"avail_d\":[{}],\"w\":{},\"head\":{},\"stroke\":[{}],\"chosen\":[{}],\"chosen_kept\":{},\"tries\":[{}]}}",
                 tiles.len(), at.points, singles.len(), t[0], t[1], t[2], (singles.len() * singles.len().saturating_sub(1)) / 2, t[3], t[4], t[5],
                 if best.is_some() { list(&chosen.borrow()) } else { String::new() }, list(&singles),
                 p.w, at_rc(head), tiles.iter().map(|&t| at_rc(t)).collect::<Vec<_>>().join(","),
-                if best.is_some() { cells(&chosen.borrow()) } else { String::new() }, log.join(",")
+                if best.is_some() { cells(&chosen.borrow()) } else { String::new() }, best_kept.get(), log.join(",")
             );
         }
         let Some((q, prog, q_tiles, _)) = best else {
