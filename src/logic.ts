@@ -1917,12 +1917,24 @@ function areaRules(
   }
   for (const cut of cuts) {
     const open = cut.filter((e) => !state.segments.has(e));
-    if (!open.length) continue;
+    // Both borders drawn is only wrong when the area holds one path end (crossed once).
+    if (!open.length && !(cut.length === 2 && enabled.has('bottlenecks'))) continue;
     const side = sideOf(cut);
     if (!side) continue;
     const odd = side.reduce((s, c) => s + need[c], 0) % 2 === 1;
     if (enabled.has('bottlenecks')) {
       const base = { rule: 'bottlenecks' as const, cell: Math.min(...side), cells: side };
+      if (!open.length) {
+        if (odd) {
+          return {
+            cell: base.cell,
+            cells: side,
+            reason: 'The path crosses into an area twice but ends inside it.',
+            hint: 'Something is off: the path crosses both borders of the highlighted area, but one end of the path is inside it, so it can only cross one — check the lines around it.',
+          };
+        }
+        continue;
+      }
       if (cut.length === 1 && !odd) {
         return {
           cell: base.cell,

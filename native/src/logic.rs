@@ -105,6 +105,7 @@ pub enum Reason {
     CutOff,
     Balance,
     OneBorder,
+    TwoBorders,
     Stroke,
 }
 
@@ -1091,13 +1092,20 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
     }
     for cut in &cuts {
         let open: Vec<usize> = cut.iter().copied().filter(|&e| !st.segs.has(e)).collect();
-        if open.is_empty() {
+        // Both borders drawn is only wrong when the area holds one path end (crossed once).
+        if open.is_empty() && !(cut.len() == 2 && enabled.has(Bottlenecks)) {
             continue;
         }
         let Some(side) = side_of(cut) else { continue };
         let odd = side.iter().map(|&c| need[c]).sum::<i32>() % 2 == 1;
         if enabled.has(Bottlenecks) {
             let cell = *side.iter().min().unwrap();
+            if open.is_empty() {
+                if odd {
+                    return Err(Contra { cell, cells: Some(side), reason: Reason::TwoBorders });
+                }
+                continue;
+            }
             if cut.len() == 1 && !odd {
                 return Err(Contra { cell, cells: Some(side), reason: Reason::OneBorder });
             }
