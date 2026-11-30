@@ -1,12 +1,12 @@
 /// <reference lib="webworker" />
-import { band, buildClassic, buildOneShot, fixedOf, templateProblem, type BuildResult, type Place } from './build';
+import { buildClassic, buildOneShot, fixedOf, templateProblem, type Place } from './build';
 import { decodePuzzle, encodePuzzle } from './codec';
 import { fillWalls, goalFailure, removableObstacles, simplifyPuzzle, type Difficulty, type GoalFailure, type SimplifyGoal } from './generator';
 import type { LogicOptions, RuleId } from './logic';
 
 export type GeneratorMessage =
-  | { type: 'progress'; attempt: number; near?: Near }
-  | { type: 'done'; code: string; difficulty: Difficulty; attempts: number; seed?: number }
+  | { type: 'built'; seed: number; code: string; difficulty: Difficulty; points: number }
+  | { type: 'built'; seed: number; none: true }
   | { type: 'removable'; walls: number[]; blocked: number[]; pairs: [number, number][] }
   | { type: 'removable'; failure: GoalFailure }
   | { type: 'simplified'; code: string }
@@ -21,7 +21,7 @@ export type GeneratorMessage =
  * meet a Simplify goal; take away every obstacle the goal doesn't need; or wall off every
  * border the unique solution doesn't cross.
  */
-/** The build nearest the target so far (when none has hit it). */
+/** The build nearest the target so far (when none has hit it), as generator-client.ts reports it. */
 export interface Near {
   code: string;
   difficulty: Difficulty;
@@ -38,9 +38,9 @@ export type GeneratorRequest =
   | BuildRequest;
 
 /**
- * A puzzle built hint by hint (see build.ts), from `seed` on until a seed gives one of the
- * target difficulty (or the worker is stopped): a one-shot or a classic, on an empty board or from `fixed` (a code), whose walls
- * and black tiles stay.
+ * A puzzle built hint by hint (see build.ts) from one seed, or none if the seed makes none: a
+ * one-shot or a classic, on an empty board or from `fixed` (a code), whose walls, black tiles and
+ * ends stay. (generator-client.ts tries seeds on several workers at once.)
  */
 export interface BuildRequest {
   build: 'oneshot' | 'classic';
@@ -58,22 +58,8 @@ function build(d: BuildRequest): GeneratorMessage {
   // The editor checks `fixed` first ({ check }).
   const template = d.fixed ? decodePuzzle(d.fixed) : null;
   const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined, ends: template?.endpoints };
-  const make = d.build === 'oneshot' ? buildOneShot : buildClassic;
-  // Seeds until one rates the target (a build can end outside its band); the nearest so far
-  // goes with each progress report, for the editor to take instead.
-  const [lo, hi] = band(d.target);
-  const off = (points: number) => (points < lo ? lo - points : Math.max(0, points - hi));
-  let near: { r: BuildResult; seed: number } | null = null;
-  for (let i = 0; ; i++) {
-    if (i > 0) {
-      const n = near && { code: encodePuzzle(near.r.puzzle), difficulty: near.r.difficulty, points: near.r.points, seed: near.seed };
-      ctx.postMessage({ type: 'progress', attempt: i + 1, ...(n ? { near: n } : {}) } satisfies GeneratorMessage);
-    }
-    const r = make(o, d.seed + i);
-    if (!r) continue;
-    if (r.difficulty === d.target) return { type: 'done', code: encodePuzzle(r.puzzle), difficulty: r.difficulty, attempts: i + 1, seed: d.seed + i };
-    if (!near || off(r.points) < off(near.r.points)) near = { r, seed: d.seed + i };
-  }
+  const r = (d.build === 'oneshot' ? buildOneShot : buildClassic)(o, d.seed);
+  return r ? { type: 'built', seed: d.seed, code: encodePuzzle(r.puzzle), difficulty: r.difficulty, points: r.points } : { type: 'built', seed: d.seed, none: true };
 }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;

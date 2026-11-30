@@ -1,3 +1,4 @@
+import { band } from './build';
 import { decodePuzzle, encodePuzzle } from './codec';
 import { type Difficulty, type FillResult, type GoalFailure, type SimplifyGoal } from './generator';
 import type { LogicOptions, RuleId } from './logic';
@@ -10,29 +11,78 @@ export interface GeneratorRun {
   cancel(): void;
 }
 
-/** Generate a puzzle in a background worker so the page stays responsive. */
-export function generateInBackground(opts: BuildRequest, onProgress?: (attempt: number, near?: Near) => void): GeneratorRun {
-  const worker = new Worker(new URL('./generator.worker.ts', import.meta.url), { type: 'module' });
+/** Workers building seeds at once: a core left for the page, at most 8. */
+function poolSize(): number {
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+  return Math.max(1, Math.min(8, cores - 1));
+}
+
+/**
+ * Build seeds from `opts.seed` on, several at once on background workers, until one rates the
+ * target difficulty. The result is the lowest such seed, as if they were tried one by one, so
+ * the same options and seed always give the same puzzle. `onProgress`: seeds tried so far, and
+ * the build nearest the target among them (the lowest seed of the nearest).
+ */
+export function generateInBackground(opts: BuildRequest, onProgress?: (tried: number, near?: Near) => void): GeneratorRun {
   type Done = Awaited<GeneratorRun['result']>;
   let settle!: { resolve: (r: Done) => void; reject: (e: Error) => void };
   const result = new Promise<Done>((resolve, reject) => (settle = { resolve, reject }));
-  worker.onmessage = (ev: MessageEvent<GeneratorMessage>) => {
-    const m = ev.data;
-    if (m.type === 'progress') return onProgress?.(m.attempt, m.near);
-    worker.terminate();
-    if (m.type === 'removable' || m.type === 'simplified' || m.type === 'filled' || m.type === 'checked') settle.reject(new Error('Unexpected reply.'));
-    else if (m.type === 'done') settle.resolve({ puzzle: decodePuzzle(m.code), difficulty: m.difficulty, seed: m.seed });
-    else settle.reject(new Error(m.message));
+  const workers: Worker[] = [];
+  const stop = () => workers.forEach((w) => w.terminate());
+  const [lo, hi] = band(opts.target);
+  const off = (points: number) => (points < lo ? lo - points : Math.max(0, points - hi));
+  let next = opts.seed;
+  let tried = 0;
+  let near: Near | undefined;
+  let hit: { code: string; difficulty: Difficulty; seed: number } | null = null;
+  const pending = new Set<number>();
+  const send = (w: Worker) => {
+    // Past a hit, no seed can beat it.
+    if (hit) return;
+    pending.add(next);
+    w.postMessage({ ...opts, seed: next++ } satisfies GeneratorRequest);
   };
-  worker.onerror = (ev) => {
-    worker.terminate();
-    settle.reject(new Error(ev.message || 'The generator failed.'));
-  };
-  worker.postMessage(opts satisfies GeneratorRequest);
+  for (let i = 0; i < poolSize(); i++) {
+    const w = new Worker(new URL('./generator.worker.ts', import.meta.url), { type: 'module' });
+    workers.push(w);
+    w.onmessage = (ev: MessageEvent<GeneratorMessage>) => {
+      const m = ev.data;
+      if (m.type !== 'built') {
+        stop();
+        settle.reject(new Error(m.type === 'error' ? m.message : 'Unexpected reply.'));
+        return;
+      }
+      pending.delete(m.seed);
+      tried++;
+      if (!('none' in m)) {
+        if (m.difficulty === opts.target) {
+          if (!hit || m.seed < hit.seed) hit = { code: m.code, difficulty: m.difficulty, seed: m.seed };
+        } else if (!near || off(m.points) < off(near.points) || (off(m.points) === off(near.points) && m.seed < near.seed)) {
+          near = { code: m.code, difficulty: m.difficulty, points: m.points, seed: m.seed };
+        }
+      }
+      if (hit) {
+        // Done once no lower seed is still being built.
+        const h = hit;
+        if ([...pending].every((s) => s > h.seed)) {
+          stop();
+          settle.resolve({ puzzle: decodePuzzle(h.code), difficulty: h.difficulty, seed: h.seed });
+        }
+        return;
+      }
+      onProgress?.(tried, near);
+      send(w);
+    };
+    w.onerror = (ev) => {
+      stop();
+      settle.reject(new Error(ev.message || 'The generator failed.'));
+    };
+    send(w);
+  }
   return {
     result,
     cancel() {
-      worker.terminate();
+      stop();
       settle.reject(new DOMException('Cancelled', 'AbortError'));
     },
   };

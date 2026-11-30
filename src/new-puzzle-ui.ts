@@ -188,11 +188,11 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     busy(true);
     const spin = '<span class="spinner" aria-hidden="true"></span>';
     status.innerHTML = `${spin} Generating…`;
-    const thisRun = generateInBackground(request, (attempt, n) => {
+    const thisRun = generateInBackground(request, (tried, n) => {
       if (run !== thisRun) return;
       if (n) near = { near: n, wanted };
       keepBtn.classList.toggle('hidden', !near);
-      status.innerHTML = `${spin} Generating… (try ${attempt})`;
+      status.innerHTML = `${spin} Generating… (${tried} seed${tried === 1 ? '' : 's'} tried)`;
       if (near) {
         const d = near.near;
         status.append(document.createElement('br'), `No ${DIFFICULTY_NAMES[o.target].toLowerCase()} yet. Closest so far: ${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed}).`);
