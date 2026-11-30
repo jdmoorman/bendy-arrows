@@ -6,6 +6,7 @@ import { randomSeed } from './generator';
 import { DIFFICULTIES, DIFFICULTY_NAMES, difficultyOf, type Difficulty } from './difficulty';
 import { ICONS } from './icons';
 import type { Puzzle } from './model';
+import { padFor, renderBoard } from './render';
 import type { Storage } from './storage';
 import { el, openSheet } from './ui';
 
@@ -270,7 +271,10 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
         take.type = 'button';
         take.title = 'Stop and use this puzzle';
         take.addEventListener('click', keepNear);
-        nearLine.replaceChildren(document.createElement('br'), `No ${aim} puzzle yet. Closest so far: `, take, '.');
+        // Hovering the link (or focusing it from the keyboard) shows the board.
+        const wrap = el('span', 'near-link');
+        wrap.append(take, nearPreview(decodePuzzle(d.code)));
+        nearLine.replaceChildren(document.createElement('br'), `No ${aim} puzzle yet. Closest so far: `, wrap, '.');
       }
     });
     run = thisRun;
@@ -328,4 +332,15 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       run = null;
     },
   };
+}
+
+/** A small drawing of a board, shown over the link to it. */
+function nearPreview(p: Puzzle): HTMLElement {
+  const box = el('span', 'near-preview');
+  box.setAttribute('aria-hidden', 'true');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.classList.add('board');
+  renderBoard(svg, p, { coordinates: false, pad: padFor(p, false, false) });
+  box.append(svg);
+  return box;
 }
