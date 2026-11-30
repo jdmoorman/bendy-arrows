@@ -51,7 +51,11 @@ fn usage() -> ! {
       --stepwise       judge placements by the next hint alone (default: rate the whole
                        board until the hints stop, against the target's share)
       --overshoot X    aim X times the target at the start, easing to it by the end (default 1)
+      --cap            turn down placements taking the points past the band (only the finished
+                       board must be in it otherwise)
       --count, --seed, --out as gen
+  steps [codes…]       a one-shot's points along the stroke: each hint costing points,
+                       as [tiles drawn before it, rule, points]
   pick [files…]        pick a pack from finds (codes, one per line, or on stdin)
       --count N        how many (default 50)
       --max-walls N    (default 4)    --max-density X (default 0.2)
@@ -363,7 +367,7 @@ fn cmd_oneshot(a: &Args) {
     };
     let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
     let hints_per_line = a.get("per-line").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage()));
-    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), pairs: a.has("pairs"), whole: !a.has("stepwise"), overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())) };
+    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), pairs: a.has("pairs"), whole: !a.has("stepwise"), overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap") };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;
@@ -374,6 +378,25 @@ fn cmd_oneshot(a: &Args) {
             seed, code, q.w, q.h, target.name(), r.points, r.built, q.blocked.len(), q.walls.len()
         ))
     }, |line| sink.line(line));
+}
+
+/// One-shots' points along the stroke, as JSON lines: each hint costing points, as
+/// [tiles drawn before it, rule, points].
+fn cmd_steps(a: &Args) {
+    let codes: Vec<String> = if a.rest.is_empty() {
+        std::io::stdin().lock().lines().map_while(Result::ok).filter_map(|l| codec::code_in(&l).map(str::to_string)).collect()
+    } else {
+        a.rest.iter().filter_map(|l| codec::code_in(l).map(str::to_string)).collect()
+    };
+    let lines = pool::map(a.threads(), codes, |c| {
+        let Ok(p) = codec::decode(&c) else { return format!("{{\"code\":\"{c}\",\"error\":true}}") };
+        let (spent, open) = oneshot::spending(&p);
+        let steps: Vec<String> = spent.iter().map(|(t, r, pts)| format!("[{t},\"{}\",{pts}]", r.name())).collect();
+        format!("{{\"code\":\"{c}\",\"tiles\":{open},\"steps\":[{}]}}", steps.join(","))
+    });
+    for l in lines {
+        println!("{l}");
+    }
 }
 
 /// Puzzle codes from files (or stdin), one per line.
@@ -438,6 +461,7 @@ fn main() {
         "strokes" => cmd_strokes(&a),
         "tile-strokes" => cmd_tile_strokes(&a),
         "oneshot" => cmd_oneshot(&a),
+        "steps" => cmd_steps(&a),
         "pick" => cmd_pick(&a),
         _ => usage(),
     }

@@ -41,6 +41,9 @@ pub struct OneOpts {
     pub whole: bool,
     /// What the target is scaled by at the start of a whole-board build (1: not at all).
     pub overshoot: f64,
+    /// Turn down placements that take the points past the top of the band (otherwise a later
+    /// placement may bring them back down, and only the finished board must be in the band).
+    pub cap: bool,
 }
 
 pub struct OneResult {
@@ -528,7 +531,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
                 return None;
             }
             let (prog, q_tiles) = run(&q);
-            if q_tiles.len() <= tiles.len() || prog.points > hi {
+            if q_tiles.len() <= tiles.len() || (o.cap && prog.points > hi) {
                 return None;
             }
             let q_open = q.n() - q.blocked.len();
@@ -582,4 +585,23 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
         return None;
     }
     Some(OneResult { points: hc.points, built: at.points, puzzle: p })
+}
+
+/// Where a one-shot's points are spent: for each hint that costs points, the tiles the stroke
+/// had drawn before it, its rule and its points; and the open tiles.
+pub fn spending(p: &Puzzle) -> (Vec<(usize, Rule, u32)>, usize) {
+    let mut at = Progress { st: LogicState::default(), points: 0 };
+    let mut out = vec![];
+    for _ in 0..=4 * p.edge_count() {
+        let (tiles, _) = stroke_from(p, &at.st.segs);
+        let (h, _, _) = next_hint(p, &at.st);
+        let Hint::Deduction(d) = &h else { break };
+        let pts = hint_points(d);
+        if pts > 0 {
+            out.push((tiles.len(), d.rule, pts));
+        }
+        let Some((x, _)) = take(p, &at) else { break };
+        at = x;
+    }
+    (out, p.n() - p.blocked.len())
 }
