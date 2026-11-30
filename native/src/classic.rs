@@ -22,6 +22,12 @@ pub struct ClassicOpts {
     pub overshoot: f64,
     /// Pairs tried each step until this many let the hints draw further.
     pub pair_budget: usize,
+    /// Build at full strength (each step the clue giving the most points, of `sample` that
+    /// draw further), then move walls until the points are in the target's band.
+    pub max: bool,
+    pub sample: usize,
+    /// Wall moves (one off, one on) tried in a tuning round when no single wall gets closer.
+    pub move_budget: usize,
 }
 
 pub struct ClassicResult {
@@ -66,10 +72,16 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
     let n = p.n();
     let (lo, hi) = band(o.target);
     let total = if o.aim_top { hi } else { lo + rand.below((hi - lo + 1) as usize) as u32 };
-    // The ends: two tiles on the frame, on a board that still has a path between them.
+    // The ends: two tiles on the frame, on a board that still has a path between them. A path
+    // through every tile alternates checkerboard colours, so (light tiles - dark ones) + 1 of
+    // the ends are light: both on an odd board (light corners), one on an even one.
+    let light = |c: usize| (c / o.w + c % o.w) % 2 == 0;
+    let lights = (0..n).filter(|&c| light(c)).count() as i32;
+    let want = 2 * lights - n as i32 + 1;
     let frame: Vec<usize> = (0..n).filter(|&c| !ports_at(&p, c).is_empty()).collect();
-    let a = rand.pick(&frame);
-    let others: Vec<usize> = frame.iter().copied().filter(|&c| c != a).collect();
+    let firsts: Vec<usize> = frame.iter().copied().filter(|&c| want == 1 || light(c) == (want == 2)).collect();
+    let a = rand.pick(&firsts);
+    let others: Vec<usize> = frame.iter().copied().filter(|&c| c != a && if want == 1 { light(c) != light(a) } else { light(c) == (want == 2) }).collect();
     let b = rand.pick(&others);
     p.endpoints = vec![port_for(&p, a, &mut rand), port_for(&p, b, &mut rand)];
     if !alive(&p, &LogicState::default()) {
@@ -132,22 +144,28 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
             let full = q.n() - q.blocked.len() - 1;
             let f = if q_hc.stuck { q_st.segs.len() as f64 / full as f64 } else { 1.0 };
             let share = total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f;
-            let off = (q_hc.points as f64 - share).abs();
+            let off = if o.max { -(q_hc.points as f64) } else { (q_hc.points as f64 - share).abs() };
             Some((q, q_hc, q_st, off))
         };
         let mut best: Option<(Puzzle, HintCount, LogicState, f64)> = None;
         let consider = |cand: Option<(Puzzle, HintCount, LogicState, f64)>, best: &mut Option<(Puzzle, HintCount, LogicState, f64)>| -> bool {
             let Some(cand) = cand else { return false };
-            let near = cand.3 <= 0.5;
+            let near = !o.max && cand.3 <= 0.5;
             if best.as_ref().map_or(true, |b| cand.3 < b.3) {
                 *best = Some(cand);
             }
             near
         };
         let mut hit = false;
+        let mut found = 0;
         for &s in singles.iter().filter(|&&s| balanced(&[s])) {
-            if consider(try_changes(&[s]), &mut best) {
+            let cand = try_changes(&[s]);
+            found += cand.is_some() as usize;
+            if consider(cand, &mut best) {
                 hit = true;
+                break;
+            }
+            if o.max && found >= o.sample {
                 break;
             }
         }
@@ -192,9 +210,73 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         why(seed, "ran out of steps");
         return None;
     }
+    if o.max && matches!(o.place, Place::Walls | Place::Both) {
+        (p, hc) = tune(p, hc, st, (lo, hi), o.move_budget, &mut rand, seed);
+    }
     if is_symmetric(&p) {
         why(seed, "symmetric");
         return None;
     }
     Some(ClassicResult { points: hc.points, tier: difficulty_of(&hc), puzzle: p })
+}
+
+/// Walls taken off, put on or moved, a round at a time, while it brings a solved board's points
+/// nearer the band (lo, hi): each round the best single wall on or off, else the first of up to
+/// `budget` moves that gets nearer. Black tiles stay as they are.
+fn tune(mut p: Puzzle, mut hc: HintCount, mut st: LogicState, (lo, hi): (u32, u32), budget: usize, rand: &mut Rng, seed: u64) -> (Puzzle, HintCount) {
+    let dist = |pts: u32| if pts < lo { lo - pts } else { pts.saturating_sub(hi) };
+    for round in 0.. {
+        let d = dist(hc.points);
+        if d == 0 {
+            why(seed, &format!("tuned in {round} rounds"));
+            break;
+        }
+        // Walls off, and walls on edges the solution doesn't use (one there would cut it).
+        let off: Vec<usize> = p.walls.iter().collect();
+        let mut on: Vec<usize> = (0..p.edge_count()).filter(|&e| p.usable(e) && !st.segs.has(e)).collect();
+        rand.shuffle(&mut on);
+        let rate = |q: Puzzle| -> Option<(Puzzle, HintCount, LogicState)> {
+            let (q_hc, q_st) = run(&q);
+            (!q_hc.stuck).then_some((q, q_hc, q_st))
+        };
+        let mut best: Option<(Puzzle, HintCount, LogicState)> = None;
+        let keep = |cand: Option<(Puzzle, HintCount, LogicState)>, best: &mut Option<(Puzzle, HintCount, LogicState)>| {
+            if let Some(c) = cand {
+                if dist(c.1.points) < best.as_ref().map_or(d, |b| dist(b.1.points)) {
+                    *best = Some(c);
+                }
+            }
+        };
+        for &w in &off {
+            let mut q = p.clone();
+            q.walls.remove(w);
+            keep(rate(q), &mut best);
+        }
+        for &e in &on {
+            let mut q = p.clone();
+            q.walls.insert(e);
+            keep(rate(q), &mut best);
+        }
+        if best.is_none() {
+            let mut moves: Vec<(usize, usize)> = off.iter().flat_map(|&w| on.iter().map(move |&e| (w, e))).collect();
+            rand.shuffle(&mut moves);
+            for &(w, e) in moves.iter().take(budget) {
+                let mut q = p.clone();
+                q.walls.remove(w);
+                q.walls.insert(e);
+                keep(rate(q), &mut best);
+                if best.is_some() {
+                    break;
+                }
+            }
+        }
+        let Some((q, q_hc, q_st)) = best else {
+            why(seed, &format!("tuning stopped {d} points off, round {round}"));
+            break;
+        };
+        p = q;
+        hc = q_hc;
+        st = q_st;
+    }
+    (p, hc)
 }
