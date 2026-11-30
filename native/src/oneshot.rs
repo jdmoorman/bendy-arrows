@@ -75,6 +75,18 @@ enum Change {
 }
 
 impl Change {
+    /// The tile it's on (a wall: its tile nearer `head`).
+    fn cell(self, p: &Puzzle, head: usize) -> usize {
+        match self {
+            Change::Black(x) | Change::Open(x) => x,
+            Change::Wall(e) => {
+                let (a, b) = p.edge_cells(e);
+                let d = |c: usize| (c / p.w).abs_diff(head / p.w) + (c % p.w).abs_diff(head % p.w);
+                if d(a) <= d(b) { a } else { b }
+            }
+        }
+    }
+
     /// Whether the hints so far may no longer hold (anything but adding a clue).
     fn loosens(self) -> bool {
         matches!(self, Change::Open(_))
@@ -546,10 +558,22 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             tried.set(t);
         };
         let pair_at = std::cell::Cell::new(false);
+        // The changes last tried, and those of the best so far (for ONESHOT_STATS).
+        let last = std::cell::RefCell::new(Vec::<Change>::new());
+        let chosen = std::cell::RefCell::new(Vec::<Change>::new());
+        // How far the last try got: 0 not allowed, 1 unsolvable, 2 rated, 3 rated and drawing
+        // further (then how far off the aim).
+        let stage = std::cell::Cell::new((0u8, 0.0f64));
+        let stats = std::env::var_os("ONESHOT_STATS").is_some();
+        // A tile as [row, column], counting from 1.
+        let at_rc = |c: usize| format!("[{},{}]", c / p.w + 1, c % p.w + 1);
+        let mut log: Vec<String> = vec![];
         // The board after changes, rated until stuck; None if it draws no further.
         let try_changes = |changes: &[Change]| -> Option<(Puzzle, Progress, Vec<usize>, f64)> {
             let k = if changes.len() == 1 { 0 } else { 3 };
             bump(k);
+            *last.borrow_mut() = changes.to_vec();
+            stage.set((0, 0.0));
             let mut q = p.clone();
             for &c in changes {
                 match c {
@@ -561,11 +585,13 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             }
             // Opening a tile may undo hints: check it from scratch.
             bump(k + 1);
+            stage.set((1, 0.0));
             let fresh = LogicState::default();
             if !alive(&q, if grow { &fresh } else { &at.st }) {
                 return None;
             }
             bump(k + 2);
+            stage.set((2, 0.0));
             let (prog, q_tiles) = run(&q);
             if q_tiles.len() <= tiles.len() || (o.cap && prog.points > hi) {
                 return None;
@@ -576,6 +602,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             let f = q_tiles.len() as f64 / q_open.max(want_open) as f64;
             let share = total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f;
             let off = (prog.points as f64 - share).abs();
+            stage.set((3, off));
             Some((q, prog, q_tiles, off))
         };
         let mut best: Option<(Puzzle, Progress, Vec<usize>, f64)> = None;
@@ -584,6 +611,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             let near = cand.3 <= 0.5;
             if best.as_ref().map_or(true, |b| cand.3 < b.3) {
                 *best = Some(cand);
+                *chosen.borrow_mut() = last.borrow().clone();
             }
             near
         };
@@ -595,20 +623,33 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
             }
         }
         if !hit && singles.len() >= 2 && (o.pairs || best.is_none()) {
-            // Draw pairs until PAIR_TRIES of them keep the colours balanced.
+            // The pairs keeping the colours balanced, in random order, until PAIR_TRIES of them
+            // have been rated.
+            let mut pairs: Vec<(usize, usize)> = vec![];
+            for i in 0..singles.len() {
+                for j in i + 1..singles.len() {
+                    if balanced(&[singles[i], singles[j]]) {
+                        pairs.push((i, j));
+                    }
+                }
+            }
+            rand.shuffle(&mut pairs);
             let mut left = PAIR_TRIES;
-            for _ in 0..20 * PAIR_TRIES {
+            for &(i, j) in &pairs {
                 if left == 0 {
                     break;
                 }
-                let i = rand.below(singles.len());
-                let j = rand.below(singles.len());
-                if i == j || !balanced(&[singles[i], singles[j]]) {
-                    continue;
-                }
-                left -= 1;
+                let rated = tried.get()[5];
                 let had = best.as_ref().map(|b| b.3);
                 let near = consider(try_changes(&[singles[i], singles[j]]), &mut best);
+                if stats {
+                    let (st, off) = stage.get();
+                    let (a, b) = (singles[i].cell(&p, head), singles[j].cell(&p, head));
+                    log.push(format!("[{},{},{st},{off:.2}]", at_rc(a), at_rc(b)));
+                }
+                if tried.get()[5] > rated {
+                    left -= 1;
+                }
                 if best.as_ref().map(|b| b.3) != had {
                     pair_at.set(true);
                 }
@@ -620,9 +661,24 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
         if std::env::var_os("ONESHOT_STATS").is_some() {
             let t = tried.get();
             let chose = if best.is_none() { "none" } else if pair_at.get() { "pair" } else { "single" };
+            // Each change as the tile it's on (a wall: its tile nearer the head).
+            let (hr, hc) = (head / p.w, head % p.w);
+            let dist = |c: usize| (c / p.w).abs_diff(hr) + (c % p.w).abs_diff(hc);
+            let tile = |c: &Change| match *c {
+                Change::Black(x) | Change::Open(x) => x,
+                Change::Wall(e) => {
+                    let (a, b) = p.edge_cells(e);
+                    if dist(a) <= dist(b) { a } else { b }
+                }
+            };
+            let list = |v: &[Change]| v.iter().map(|c| dist(tile(c)).to_string()).collect::<Vec<_>>().join(",");
+            let cells = |v: &[Change]| v.iter().map(|c| at_rc(c.cell(&p, head))).collect::<Vec<_>>().join(",");
             eprintln!(
-                "{{\"seed\":{seed},\"drawn\":{},\"open\":{open},\"points\":{},\"singles\":{},\"tried\":{},\"legal\":{},\"rated\":{},\"pairs_tried\":{},\"pairs_legal\":{},\"pairs_rated\":{},\"chose\":\"{chose}\"}}",
-                tiles.len(), at.points, singles.len(), t[0], t[1], t[2], t[3], t[4], t[5]
+                "{{\"seed\":{seed},\"drawn\":{},\"open\":{open},\"points\":{},\"singles\":{},\"tried\":{},\"legal\":{},\"rated\":{},\"pairs\":{},\"pairs_tried\":{},\"pairs_legal\":{},\"pairs_rated\":{},\"chose\":\"{chose}\",\"chosen_d\":[{}],\"avail_d\":[{}],\"w\":{},\"head\":{},\"stroke\":[{}],\"chosen\":[{}],\"tries\":[{}]}}",
+                tiles.len(), at.points, singles.len(), t[0], t[1], t[2], (singles.len() * singles.len().saturating_sub(1)) / 2, t[3], t[4], t[5],
+                if best.is_some() { list(&chosen.borrow()) } else { String::new() }, list(&singles),
+                p.w, at_rc(head), tiles.iter().map(|&t| at_rc(t)).collect::<Vec<_>>().join(","),
+                if best.is_some() { cells(&chosen.borrow()) } else { String::new() }, log.join(",")
             );
         }
         let Some((q, prog, q_tiles, _)) = best else {
