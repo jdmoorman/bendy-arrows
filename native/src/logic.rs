@@ -1090,10 +1090,38 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
             cuts.push(vec![f, g]);
         }
     }
+    // Pairs of drawn borders (the search above starts from undrawn ones): Bottlenecks only
+    // asks whether such an area holds a path end. Needs both ends placed, or the free one
+    // could be inside.
+    let drawn_pairs = enabled.has(Bottlenecks) && p.endpoints.len() >= 2;
+    if drawn_pairs {
+        for &f in &edges {
+            if cuts.len() > MAX_CUTS {
+                break;
+            }
+            if !st.segs.has(f) || is_bridge[f] {
+                continue;
+            }
+            if shared.get(&label[f]).is_none_or(|&k| k < 2) {
+                continue;
+            }
+            br.find(&cells, f as u32);
+            for &g in &br.out {
+                if is_bridge[g] || !st.segs.has(g) {
+                    continue;
+                }
+                let key = if f < g { (f, g) } else { (g, f) };
+                if !seen.insert(key) {
+                    continue;
+                }
+                cuts.push(vec![f, g]);
+            }
+        }
+    }
     for cut in &cuts {
         let open: Vec<usize> = cut.iter().copied().filter(|&e| !st.segs.has(e)).collect();
         // Both borders drawn is only wrong when the area holds one path end (crossed once).
-        if open.is_empty() && !(cut.len() == 2 && enabled.has(Bottlenecks)) {
+        if open.is_empty() && !(cut.len() == 2 && drawn_pairs) {
             continue;
         }
         let Some(side) = side_of(cut) else { continue };

@@ -1915,10 +1915,27 @@ function areaRules(
       cuts.push([f, g]);
     }
   }
+  // Pairs of drawn borders (the search above starts from undrawn ones): Bottlenecks only
+  // asks whether such an area holds a path end. Needs both ends placed, or the free one
+  // could be inside.
+  const drawnPairs = enabled.has('bottlenecks') && p.endpoints.length >= 2;
+  if (drawnPairs) {
+    for (const f of edges) {
+      if (cuts.length > MAX_CUTS) break;
+      if (!state.segments.has(f) || isBridge.has(f)) continue;
+      for (const g of bridges(n, cells, adj, other, f)) {
+        if (isBridge.has(g) || !state.segments.has(g)) continue;
+        const key = f < g ? `${f},${g}` : `${g},${f}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cuts.push([f, g]);
+      }
+    }
+  }
   for (const cut of cuts) {
     const open = cut.filter((e) => !state.segments.has(e));
     // Both borders drawn is only wrong when the area holds one path end (crossed once).
-    if (!open.length && !(cut.length === 2 && enabled.has('bottlenecks'))) continue;
+    if (!open.length && !(cut.length === 2 && drawnPairs)) continue;
     const side = sideOf(cut);
     if (!side) continue;
     const odd = side.reduce((s, c) => s + need[c], 0) % 2 === 1;
