@@ -1,5 +1,5 @@
 import { decodePuzzle, encodePuzzle } from './codec';
-import { type Difficulty, type GenOptions, type FillResult, type GoalFailure, type SimplifyGoal } from './generator';
+import { type Difficulty, type FillResult, type GoalFailure, type SimplifyGoal } from './generator';
 import type { LogicOptions, RuleId } from './logic';
 import type { BuildRequest, GeneratorMessage, GeneratorRequest } from './generator.worker';
 import type { Puzzle } from './model';
@@ -11,7 +11,7 @@ export interface GeneratorRun {
 }
 
 /** Generate a puzzle in a background worker so the page stays responsive. */
-export function generateInBackground(opts: GenOptions | BuildRequest, onProgress?: (attempt: number) => void): GeneratorRun {
+export function generateInBackground(opts: BuildRequest, onProgress?: (attempt: number) => void): GeneratorRun {
   const worker = new Worker(new URL('./generator.worker.ts', import.meta.url), { type: 'module' });
   type Done = Awaited<GeneratorRun['result']>;
   let settle!: { resolve: (r: Done) => void; reject: (e: Error) => void };
