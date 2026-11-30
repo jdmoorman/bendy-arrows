@@ -230,6 +230,16 @@ export interface LogicOptions {
   focus?: number;
   /** Checkerboard balance only draws lines: no X marks from it (always so for a one-shot). */
   checkerboardLinesOnly?: boolean;
+  /**
+   * Tiles joined to a stroke: contradictions that touch none of them are passed over (Trial's
+   * second look, for a break at the stroke behind one away from it).
+   */
+  near?: Set<number>;
+}
+
+/** Whether `near` is given and none of `cells` is in it. */
+function far(near: Set<number> | undefined, cells: number[]): boolean {
+  return !!near && !cells.some((c) => near.has(c));
 }
 
 function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: LogicOptions = {}): Analysis {
@@ -243,6 +253,10 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
     const a = cellEdges(p, c).filter((e) => isUsableEdge(p, e) && !state.xs.has(e) && (state.segments.has(e) || !closed.has(e)));
     const drawn = a.filter((e) => state.segments.has(e));
     const free = a.filter((e) => !state.segments.has(e));
+    if ((drawn.length > need[c] || a.length < need[c]) && far(opts.near, [c])) {
+      allDone = false;
+      continue;
+    }
     if (drawn.length > need[c]) return { kind: 'contradiction', cell: c, reason: 'A tile has too many lines.', hint: TOO_MANY };
     if (a.length < need[c]) return { kind: 'contradiction', cell: c, reason: 'A tile has too few ways in or out.', hint: TOO_FEW };
     if (drawn.length < need[c]) allDone = false;
@@ -266,6 +280,7 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
     const check = checkSolution(p, state.segments);
     if (check.solved) return { kind: 'solved' };
     const cells = [...new Set([...check.loopEdges].flatMap((e) => edgeCells(p, e)))];
+    if (far(opts.near, cells)) return { kind: 'open', deductions: [] };
     return { kind: 'contradiction', cell: cells[0] ?? open[0], cells: cells.length ? cells : undefined, reason: 'A closed loop is cut off from the path.', hint: CUT_OFF_LOOP };
   }
   if (enabled.has('noLoops')) {
@@ -279,7 +294,7 @@ function analyse(p: Puzzle, state: LogicState, enabled: Set<RuleId>, opts: Logic
   const sources = new Set(opts.areaSources ?? AREA_SOURCES);
   const maxArea = opts.balanceMaxArea ?? Infinity;
   if (enabled.has('bottlenecks') || enabled.has('balance')) {
-    const found = areaRulesCached(p, state, need, closed, enabled, maxArea, sources, opts.focus);
+    const found = areaRulesCached(p, state, need, closed, enabled, maxArea, sources, opts.focus, opts.near);
     if ('reason' in found) return { kind: 'contradiction', ...found };
     deductions.push(...found);
   }
@@ -324,29 +339,39 @@ type Break = { phrase: string; cells: number[]; state: LogicState };
  * Run the trial rules on a state, round after round (up to `maxRounds`), until they stall or the
  * state breaks: the state they reach, and how it broke (if it did). With `tip` (a one-shot), the
  * path first: while some rule puts a mark beside the path (the lines joined to `tip`), only those
- * marks go down; the rest of the board only when there is nothing to do on the path.
+ * marks go down; the rest of the board only when there is nothing to do on the path. With `nearOnly`
+ * (and a tip), breaks away from the tiles joined to the tip are passed over.
  */
-function quickRun(p: Puzzle, start: LogicState, maxRounds: number, tip?: number): { state: LogicState; broke: Break | null } {
+function quickRun(p: Puzzle, start: LogicState, maxRounds: number, tip?: number, nearOnly = false): { state: LogicState; broke: Break | null } {
   let state = start;
   for (let i = 0; i < maxRounds; i++) {
     // A one-shot's path never branches: if it would, going this way is wrong, whatever else follows.
     const fork = tip === undefined ? undefined : branchTile(p, state.segments, tip);
     if (fork !== undefined) return { state, broke: { phrase: FORK, cells: [fork], state } };
-    const loop = earlyLoop(p, state);
-    if (loop) return { state, broke: { phrase: 'the lines would close a loop too soon', cells: loop, state } };
-    const finish = earlyFinish(p, state);
-    if (finish) return { state, broke: { phrase: 'the path would reach its end too soon', cells: finish, state } };
-    const sealed = sealedArea(p, state);
-    if (sealed) return { state, broke: { phrase: sealed.phrase, cells: sealed.cells, state } };
-    let an = analyse(p, state, TRIAL_SET);
     const on = tip === undefined ? null : joinedTiles(p, state.segments, tip);
+    const near = nearOnly && on ? on : undefined;
+    const counts = <T extends { cells: number[] } | number[]>(found: T | null): found is T => !!found && !far(near, Array.isArray(found) ? found : found.cells);
+    const loop = earlyLoop(p, state);
+    if (counts(loop)) return { state, broke: { phrase: 'the lines would close a loop too soon', cells: loop, state } };
+    const finish = earlyFinish(p, state);
+    if (counts(finish)) return { state, broke: { phrase: 'the path would reach its end too soon', cells: finish, state } };
+    const sealed = sealedArea(p, state);
+    if (counts(sealed)) return { state, broke: { phrase: sealed.phrase, cells: sealed.cells, state } };
+    let an = analyse(p, state, TRIAL_SET, near ? { near } : {});
     const beside = (e: number) => !!on && edgeCells(p, e).some((c) => on.has(c));
     const fresh = (d: Deduction) => [...d.segments.filter((e) => !state.segments.has(e)), ...d.xs.filter((e) => !state.xs.has(e))];
     if (on && an.kind === 'open') {
       const atPath = an.deductions.filter((d) => fresh(d).some(beside));
       if (atPath.length) an = { kind: 'open', deductions: atPath };
     }
-    const step = stepFrom(p, state, an);
+    let step = stepFrom(p, state, an);
+    // Deductions that clash away from the stroke are dropped (near only).
+    while (near && an.kind === 'open' && step.contradiction?.reason === DISAGREE) {
+      const e = clashingBorder(state, an.deductions);
+      if (e === undefined || !far(near, edgeCells(p, e))) break;
+      an = { kind: 'open', deductions: an.deductions.filter((d) => !d.segments.includes(e) && !d.xs.includes(e)) };
+      step = stepFrom(p, state, an);
+    }
     if (step.contradiction) {
       const c = step.contradiction;
       // Two rules (or one rule, two ways) at once: one draws a line where another puts an X.
@@ -421,12 +446,20 @@ function breaks(p: Puzzle, start: LogicState): Break | null {
  * (through lines) to the head, dropping every other line and X mark they drew: only the path carried on
  * counts. Breaks if that path does, or if the run broke at a tile of it (rules clashing there at
  * once: a line and an X on one of its borders, too many lines into one of its tiles); else again
- * from it, while it grows.
+ * from it, while it grows. A break away from the path stops a run before it may reach one at the
+ * path, so when one did, look again passing over those.
  */
 function strokeBreaks(p: Puzzle, start: LogicState, head: number): Break | null {
+  const { broke, farBreak } = strokeRuns(p, start, head, false);
+  return broke || !farBreak ? broke : strokeRuns(p, start, head, true).broke;
+}
+
+/** The break `strokeBreaks` looks for, and whether a run broke away from the path. */
+function strokeRuns(p: Puzzle, start: LogicState, head: number, nearOnly: boolean): { broke: Break | null; farBreak: boolean } {
   let state = start;
+  let farBreak = false;
   for (;;) {
-    const run = quickRun(p, state, 2 * edgeCount(p) + 1, head);
+    const run = quickRun(p, state, 2 * edgeCount(p) + 1, head, nearOnly);
     const joined = new Set([head]);
     const kept = new Set(state.segments);
     for (const e of kept) edgeCells(p, e).forEach((c) => joined.add(c));
@@ -443,9 +476,10 @@ function strokeBreaks(p: Puzzle, start: LogicState, head: number): Break | null 
     }
     const next: LogicState = { segments: kept, xs: start.xs };
     const atPath = run.broke && run.broke.cells.some((c) => joined.has(c)) ? run.broke : null;
-    const broke = atPath ?? quickRun(p, next, 1, head).broke;
-    if (broke) return kept.size > start.segments.size + 1 && broke.phrase !== FORK ? { ...broke, phrase: `carrying the path on, ${broke.phrase}` } : broke;
-    if (kept.size === state.segments.size) return null;
+    if (run.broke && !atPath) farBreak = true;
+    const broke = atPath ?? quickRun(p, next, 1, head, nearOnly).broke;
+    if (broke) return { broke: kept.size > start.segments.size + 1 && broke.phrase !== FORK ? { ...broke, phrase: `carrying the path on, ${broke.phrase}` } : broke, farBreak };
+    if (kept.size === state.segments.size) return { broke: null, farBreak };
     state = next;
   }
 }
@@ -1680,7 +1714,9 @@ function areaRulesCached(
   balanceMaxArea: number,
   use: Set<AreaSource>,
   focus?: number,
+  near?: Set<number>,
 ): Deduction[] | Contradiction {
+  if (near) return areaRules(p, state, need, closed, enabled, balanceMaxArea, use, focus, near);
   let cache = areaCache.get(p);
   if (!cache) areaCache.set(p, (cache = new Map()));
   const sorted = (xs: Iterable<number | string>) => [...xs].sort().join(',');
@@ -1704,6 +1740,7 @@ function areaRules(
   balanceMaxArea: number,
   use: Set<AreaSource>,
   focus?: number,
+  near?: Set<number>,
 ): Deduction[] | Contradiction {
   const n = cellCount(p);
   const cells = openCells(p);
@@ -1744,6 +1781,8 @@ function areaRules(
     const inAll = new Set(all);
     const rest = cells.filter((c) => !inAll.has(c));
     const cut = all.length < rest.length ? all : rest;
+    // The board is split away from the stroke: no areas to reason about.
+    if (far(near, cut)) return [];
     return {
       cell: Math.min(...cut),
       cells: cut,
@@ -1857,7 +1896,10 @@ function areaRules(
   };
 
   /** Try the area rules that look at a whole area. */
-  const checkArea = (area: number[]): Contradiction | null => (checker ? balance(area) : null);
+  const checkArea = (area: number[]): Contradiction | null => {
+    const bad = checker ? balance(area) : null;
+    return bad && far(near, bad.cells ?? []) ? null : bad;
+  };
 
   // Checkerboard balance tries first the areas whose tiles of one colour have only one border
   // out between them, then two. The extra way out makes an area about twice as hard to spot, so
@@ -1941,6 +1983,7 @@ function areaRules(
     const odd = side.reduce((s, c) => s + need[c], 0) % 2 === 1;
     if (enabled.has('bottlenecks')) {
       const base = { rule: 'bottlenecks' as const, cell: Math.min(...side), cells: side };
+      if (((!open.length && odd) || (cut.length === 1 && !odd)) && far(near, side)) continue;
       if (!open.length) {
         if (odd) {
           return {

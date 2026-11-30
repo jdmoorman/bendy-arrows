@@ -148,7 +148,7 @@ export const ALL_PACKS: LevelPack[] = [
     name: 'Tricky One-Shots',
     oneShot: true,
     levels: [
-      'B0Uva7P743di',
+      'B2Uva7P743di',
       'B0RPxzEf4djcsEA',
       'B0Y_zKE1YGJ7gA',
       'B0Y3piO6fmaA',
@@ -176,7 +176,7 @@ export const ALL_PACKS: LevelPack[] = [
     levels: [
       'B0Y3AiEhKrWI',
       'B2c_6SFy3Ek_0EA',
-      'B4dG-Yh88IaCthBb',
+      'B2dG-Yh88IaCthBb',
       'B2dG8Sh6HbLuAcIa',
       'B2dHCghszMRFI9iA',
       'B2lPGagrcZCMLoDCa5cBAA',

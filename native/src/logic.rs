@@ -75,11 +75,14 @@ pub struct Opts {
     pub sources: u8,
     pub focus: Option<usize>,
     pub lines_only: bool,
+    /// Tiles joined to a stroke: contradictions that touch none of them are passed over
+    /// (Trial's second look, for a break at the stroke behind one away from it).
+    pub near: Option<Vec<bool>>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { balance_max_area: usize::MAX, sources: ALL_SOURCES, focus: None, lines_only: false }
+        Opts { balance_max_area: usize::MAX, sources: ALL_SOURCES, focus: None, lines_only: false, near: None }
     }
 }
 
@@ -936,8 +939,13 @@ fn one_exit_areas(
     None
 }
 
+/// Whether `near` is given and none of `cells` is in it.
+fn far(near: Option<&[bool]>, cells: &[usize]) -> bool {
+    near.is_some_and(|on| !cells.iter().any(|&c| on[c]))
+}
+
 #[allow(clippy::too_many_arguments)]
-fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enabled: Rules, max_area: usize, sources: u8, focus: Option<usize>) -> Result<Vec<Ded>, Contra> {
+fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enabled: Rules, max_area: usize, sources: u8, focus: Option<usize>, near: Option<&[bool]>) -> Result<Vec<Ded>, Contra> {
     let n = p.n();
     let cells = p.open_cells();
     if cells.len() < 2 {
@@ -987,6 +995,10 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
         }
         let rest: Vec<usize> = cells.iter().copied().filter(|&c| !in_all[c]).collect();
         let cut = if all.len() < rest.len() { all } else { rest };
+        if far(near, &cut) {
+            // The board is split away from the stroke: no areas to reason about.
+            return Ok(vec![]);
+        }
         return Err(Contra { cell: *cut.iter().min().unwrap(), cells: Some(cut), reason: Reason::CutOff });
     }
     let mut out: Vec<Ded> = Vec::new();
@@ -1038,7 +1050,7 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
             let before = out.len();
             for g in 0..(if two { 2 } else { 1 }) {
                 let (es, ad) = if g == 0 { (&edges, &adj) } else { (&with_closed, &adj_closed) };
-                let mut visit = |area: Vec<usize>| balance(p, st, need, &cells, &adj, max_area, area, &mut out);
+                let mut visit = |area: Vec<usize>| balance(p, st, need, &cells, &adj, max_area, area, &mut out).filter(|c| !far(near, c.cells.as_deref().unwrap_or(&[])));
                 if let Some(bad) = one_exit_areas(p, &cells, es, ad, cap, &mut visit, k == 1) {
                     return Err(bad);
                 }
@@ -1128,6 +1140,9 @@ fn area_rules(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enable
         let odd = side.iter().map(|&c| need[c]).sum::<i32>() % 2 == 1;
         if enabled.has(Bottlenecks) {
             let cell = *side.iter().min().unwrap();
+            if (open.is_empty() && odd || cut.len() == 1 && !odd) && far(near, &side) {
+                continue;
+            }
             if open.is_empty() {
                 if odd {
                     return Err(Contra { cell, cells: Some(side), reason: Reason::TwoBorders });
@@ -1274,7 +1289,10 @@ thread_local! {
 const AREA_CACHE_SIZE: usize = 4000;
 
 #[allow(clippy::too_many_arguments)]
-fn area_rules_cached(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enabled: Rules, max_area: usize, sources: u8, focus: Option<usize>) -> AreaVal {
+fn area_rules_cached(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool], enabled: Rules, max_area: usize, sources: u8, focus: Option<usize>, near: Option<&[bool]>) -> AreaVal {
+    if near.is_some() {
+        return area_rules(p, st, need, closed, enabled, max_area, sources, focus, near);
+    }
     let mut board = vec![p.w as u32, p.h as u32, u32::MAX];
     board.extend(p.blocked.sorted().iter().map(|&x| x as u32));
     board.push(u32::MAX);
@@ -1294,7 +1312,7 @@ fn area_rules_cached(p: &Puzzle, st: &LogicState, need: &[i32], closed: &[bool],
     if let Some(hit) = AREA_CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return hit;
     }
-    let found = area_rules(p, st, need, closed, enabled, max_area, sources, focus);
+    let found = area_rules(p, st, need, closed, enabled, max_area, sources, focus, None);
     AREA_CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() >= AREA_CACHE_SIZE {
@@ -1326,6 +1344,10 @@ pub fn analyse(p: &Puzzle, st: &LogicState, enabled: Rules, opts: &Opts) -> Anal
             }
         }
         let a = &a[..al];
+        if (drawn > need[c] || (al as i32) < need[c]) && far(opts.near.as_deref(), &[c]) {
+            all_done = false;
+            continue;
+        }
         if drawn > need[c] {
             return Analysis::Contra(Contra { cell: c, cells: None, reason: Reason::TooMany });
         }
@@ -1368,6 +1390,9 @@ pub fn analyse(p: &Puzzle, st: &LogicState, enabled: Rules, opts: &Opts) -> Anal
             cells.insert(b);
         }
         let cells: Vec<usize> = cells.items().to_vec();
+        if far(opts.near.as_deref(), &cells) {
+            return Analysis::Open(vec![]);
+        }
         return Analysis::Contra(Contra { cell: cells.first().copied().unwrap_or(open[0]), cells: if cells.is_empty() { None } else { Some(cells) }, reason: Reason::CutOffLoop });
     }
     if enabled.has(NoLoops) {
@@ -1387,7 +1412,7 @@ pub fn analyse(p: &Puzzle, st: &LogicState, enabled: Rules, opts: &Opts) -> Anal
         ds.extend(sealing_edges(p, st, &need, &closed));
     }
     if enabled.has(Bottlenecks) || enabled.has(Balance) {
-        match area_rules_cached(p, st, &need, &closed, enabled, opts.balance_max_area, opts.sources, opts.focus) {
+        match area_rules_cached(p, st, &need, &closed, enabled, opts.balance_max_area, opts.sources, opts.focus, opts.near.as_deref()) {
             Err(c) => return Analysis::Contra(c),
             Ok(found) => ds.extend(found),
         }
@@ -1678,15 +1703,20 @@ fn clashing_border(st: &LogicState, ds: &[Ded]) -> Option<usize> {
 
 // Applying every mark of a round at once reaches the same end when nothing breaks, in fewer
 // rounds; when something does, one mark at a time finds the break hints point at.
-fn quick_run(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Option<usize>) -> (LogicState, Option<Break>) {
-    let bulk = quick_run_marks(p, start, max_rounds, tip, true);
+//
+// With `near_only` (and a tip), breaks away from the tiles joined to the tip are passed over.
+fn quick_run(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Option<usize>, near_only: bool) -> (LogicState, Option<Break>) {
+    if near_only {
+        return quick_run_marks(p, start, max_rounds, tip, false, true);
+    }
+    let bulk = quick_run_marks(p, start, max_rounds, tip, true, false);
     if bulk.1.is_none() {
         return bulk;
     }
-    quick_run_marks(p, start, max_rounds, tip, false)
+    quick_run_marks(p, start, max_rounds, tip, false, false)
 }
 
-fn quick_run_marks(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Option<usize>, all_at_once: bool) -> (LogicState, Option<Break>) {
+fn quick_run_marks(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Option<usize>, all_at_once: bool, near_only: bool) -> (LogicState, Option<Break>) {
     let mut st = start.clone();
     let trial_set = Rules::of(&TRIAL_RULES);
     let def = Opts::default();
@@ -1696,17 +1726,26 @@ fn quick_run_marks(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Optio
                 return (st, Some(Break { cells: vec![fork] }));
             }
         }
-        if let Some(cells) = early_loop(p, &st) {
-            return (st, Some(Break { cells }));
-        }
-        if let Some(cells) = early_finish(p, &st) {
-            return (st, Some(Break { cells }));
-        }
-        if let Some(cells) = sealed_area(p, &st) {
-            return (st, Some(Break { cells }));
-        }
-        let mut an = analyse(p, &st, trial_set, &def);
         let on = tip.map(|t| joined_tiles(p, &st.segs, t));
+        let near: Option<Vec<bool>> = on.as_ref().filter(|_| near_only).map(|on| (0..p.n()).map(|c| on.has(c)).collect());
+        let counts = |cells: &Vec<usize>| !far(near.as_deref(), cells);
+        if let Some(cells) = early_loop(p, &st).filter(counts) {
+            return (st, Some(Break { cells }));
+        }
+        if let Some(cells) = early_finish(p, &st).filter(counts) {
+            return (st, Some(Break { cells }));
+        }
+        if let Some(cells) = sealed_area(p, &st).filter(counts) {
+            return (st, Some(Break { cells }));
+        }
+        let near_opts;
+        let opts = if near.is_some() {
+            near_opts = Opts { near: near.clone(), ..Opts::default() };
+            &near_opts
+        } else {
+            &def
+        };
+        let mut an = analyse(p, &st, trial_set, opts);
         let beside = |e: usize| match &on {
             Some(on) => {
                 let (a, b) = p.edge_cells(e);
@@ -1723,7 +1762,18 @@ fn quick_run_marks(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Optio
                 }
             }
         }
-        let step = step_from(p, &st, &an);
+        let mut step = step_from(p, &st, &an);
+        // Deductions that clash away from the stroke are dropped (near only).
+        while near.is_some() && step.contra.as_ref().is_some_and(|c| c.reason == Reason::Disagree) {
+            let Analysis::Open(ds) = &mut an else { break };
+            let Some(e) = clashing_border(&st, ds) else { break };
+            let (a, b) = p.edge_cells(e);
+            if !far(near.as_deref(), &[a, b]) {
+                break;
+            }
+            ds.retain(|d| !d.segs.contains(&e) && !d.xs.contains(&e));
+            step = step_from(p, &st, &an);
+        }
         if let Some(c) = step.contra {
             let clash = match &an {
                 Analysis::Open(ds) if c.reason == Reason::Disagree => clashing_border(&st, ds),
@@ -1765,13 +1815,25 @@ fn quick_run_marks(p: &Puzzle, start: &LogicState, max_rounds: usize, tip: Optio
 }
 
 fn breaks(p: &Puzzle, st: &LogicState) -> Option<Break> {
-    quick_run(p, st, 2 * p.edge_count() + 1, None).1
+    quick_run(p, st, 2 * p.edge_count() + 1, None, false).1
 }
 
 fn stroke_breaks(p: &Puzzle, start: &LogicState, head: usize) -> Option<Break> {
+    // A break away from the stroke stops a run before it may reach one at the stroke, so
+    // when one did, look again passing over those.
+    let (broke, far_break) = stroke_runs(p, start, head, false);
+    if broke.is_none() && far_break {
+        return stroke_runs(p, start, head, true).0;
+    }
+    broke
+}
+
+/// The break `stroke_breaks` looks for, and whether a run broke away from the stroke.
+fn stroke_runs(p: &Puzzle, start: &LogicState, head: usize, near_only: bool) -> (Option<Break>, bool) {
     let mut st = start.clone();
+    let mut far_break = false;
     loop {
-        let (run_state, run_broke) = quick_run(p, &st, 2 * p.edge_count() + 1, Some(head));
+        let (run_state, run_broke) = quick_run(p, &st, 2 * p.edge_count() + 1, Some(head), near_only);
         let mut joined = vec![false; p.n()];
         joined[head] = true;
         let mut kept = st.segs.clone();
@@ -1801,13 +1863,15 @@ fn stroke_breaks(p: &Puzzle, start: &LogicState, head: usize) -> Option<Break> {
         }
         let kept_len = kept.len();
         let next = LogicState { segs: kept, xs: start.xs.clone() };
+        let broke_any = run_broke.is_some();
         let at_path = run_broke.filter(|b| b.cells.iter().any(|&c| joined[c]));
-        let broke = at_path.or_else(|| quick_run(p, &next, 1, Some(head)).1);
+        far_break |= broke_any && at_path.is_none();
+        let broke = at_path.or_else(|| quick_run(p, &next, 1, Some(head), near_only).1);
         if broke.is_some() {
-            return broke;
+            return (broke, far_break);
         }
         if kept_len == st.segs.len() {
-            return None;
+            return (None, far_break);
         }
         st = next;
     }
