@@ -56,12 +56,18 @@ export function hintPoints(d: Deduction): number {
  * only those), and the lines drawn when the hints run out (all of them, unless stuck).
  */
 export function difficultyPoints(p: Puzzle, rules?: RuleId[], opts: LogicOptions = {}): HintCount & { lines: number } {
+  return hintRun(p, rules, opts).count;
+}
+
+/** `difficultyPoints`, with the lines and X marks the hints got to. */
+export function hintRun(p: Puzzle, rules?: RuleId[], opts: LogicOptions = {}): { count: HintCount & { lines: number }; state: LogicState } {
   const one = isOneShot(p);
   // The cheap rules first: the hint is the same, as a hint takes the simplest rule there is.
   const order = rules ?? (one ? STROKE_HINT_ORDER : HINT_ORDER);
   const cheap = order.filter((r) => r !== 'balance' && r !== 'trial');
   let st: LogicState = { segments: new Set(), xs: new Set() };
   let points = 0;
+  const done = (stuck: boolean) => ({ count: { points, stuck, lines: st.segments.size }, state: st });
   for (let i = 0; i <= 4 * edgeCount(p); i++) {
     let h: Hint;
     if (one) {
@@ -75,9 +81,9 @@ export function difficultyPoints(p: Puzzle, rules?: RuleId[], opts: LogicOptions
       if (h.kind === 'none') h = findHint(p, st, order, opts);
       if (h.kind === 'deduction') st = applyStep(st, { segments: h.deduction.segments, xs: h.deduction.xs, byRule: {}, solved: false });
     }
-    if (h.kind === 'solved') return { points, stuck: false, lines: st.segments.size };
-    if (h.kind !== 'deduction') return { points, stuck: true, lines: st.segments.size };
+    if (h.kind === 'solved') return done(false);
+    if (h.kind !== 'deduction') return done(true);
     points += hintPoints(h.deduction);
   }
-  return { points, stuck: true, lines: st.segments.size };
+  return done(true);
 }
