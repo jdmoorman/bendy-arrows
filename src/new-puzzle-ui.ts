@@ -145,25 +145,23 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const genBtn = el('button', 'btn primary', `${ICONS.step}<span>Generate</span>`);
 
   const cancelBtn = el('button', 'btn hidden', '<span>Cancel</span>');
-  // While seeds miss the difficulty: stop and take the nearest so far.
-  const keepBtn = el('button', 'btn hidden', '<span>Keep closest</span>');
+  // While seeds miss the difficulty, the nearest so far (its line in the status takes it).
   let near: { near: Near; wanted: Difficulty[] } | null = null;
   const genRow = el('div', 'sheet-row');
-  genRow.append(cancelBtn, keepBtn, genBtn);
+  genRow.append(cancelBtn, genBtn);
 
   const busy = (on: boolean) => {
     genBtn.disabled = on;
     cancelBtn.classList.toggle('hidden', !on);
-    keepBtn.classList.toggle('hidden', !on || !near);
   };
-  keepBtn.addEventListener('click', () => {
+  const keepNear = () => {
     if (!near) return;
     const { near: n, wanted } = near;
     run?.cancel();
     run = null;
     sheet.close();
     ctx.onGenerated(decodePuzzle(n.code), { seed: n.seed, difficulty: n.difficulty, wanted });
-  });
+  };
   cancelBtn.addEventListener('click', () => {
     run?.cancel();
     run = null;
@@ -187,15 +185,23 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     near = null;
     busy(true);
     const spin = '<span class="spinner" aria-hidden="true"></span>';
-    status.innerHTML = `${spin} Generating…`;
+    status.innerHTML = `${spin} `;
+    // The count changes with every seed; the closest line (with its link) only when it does,
+    // so a tap on the link isn't lost to a redraw.
+    const counter = document.createTextNode('Generating…');
+    const nearLine = el('span');
+    status.append(counter, nearLine);
     const thisRun = generateInBackground(request, (tried, n) => {
       if (run !== thisRun) return;
-      if (n) near = { near: n, wanted };
-      keepBtn.classList.toggle('hidden', !near);
-      status.innerHTML = `${spin} Generating… (${tried} seed${tried === 1 ? '' : 's'} tried)`;
-      if (near) {
-        const d = near.near;
-        status.append(document.createElement('br'), `No ${DIFFICULTY_NAMES[o.target].toLowerCase()} yet. Closest so far: ${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed}).`);
+      counter.textContent = `Generating… (${tried} seed${tried === 1 ? '' : 's'} tried)`;
+      if (n && n.seed !== near?.near.seed) {
+        near = { near: n, wanted };
+        const d = n;
+        const take = el('button', 'link-btn', `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed})`);
+        take.type = 'button';
+        take.title = 'Stop and use this puzzle';
+        take.addEventListener('click', keepNear);
+        nearLine.replaceChildren(document.createElement('br'), `No ${DIFFICULTY_NAMES[o.target].toLowerCase()} yet. Closest so far: `, take, '.');
       }
     });
     run = thisRun;
