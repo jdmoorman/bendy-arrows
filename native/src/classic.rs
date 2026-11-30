@@ -26,8 +26,20 @@ pub struct ClassicOpts {
     /// draw further), then move walls until the points are in the target's band.
     pub max: bool,
     pub sample: usize,
+    /// What the max build takes the most of.
+    pub score: Score,
     /// Wall moves (one off, one on) tried in a tuning round when no single wall gets closer.
     pub move_budget: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Score {
+    /// The board's points from the start.
+    Total,
+    /// Points per line drawn.
+    Density,
+    /// Points gained per line gained over the board before the clue.
+    Marginal,
 }
 
 pub struct ClassicResult {
@@ -144,7 +156,16 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
             let full = q.n() - q.blocked.len() - 1;
             let f = if q_hc.stuck { q_st.segs.len() as f64 / full as f64 } else { 1.0 };
             let share = total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f;
-            let off = if o.max { -(q_hc.points as f64) } else { (q_hc.points as f64 - share).abs() };
+            let lines = q_st.segs.len() as f64;
+            let off = if !o.max {
+                (q_hc.points as f64 - share).abs()
+            } else {
+                -match o.score {
+                    Score::Total => q_hc.points as f64,
+                    Score::Density => q_hc.points as f64 / lines,
+                    Score::Marginal => (q_hc.points as f64 - hc.points as f64) / (lines - st.segs.len() as f64),
+                }
+            };
             Some((q, q_hc, q_st, off))
         };
         let mut best: Option<(Puzzle, HintCount, LogicState, f64)> = None;

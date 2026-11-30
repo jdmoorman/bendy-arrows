@@ -66,6 +66,8 @@ fn usage() -> ! {
       --build share|max  share: each clue nearest the target's share of points (default);
                        max: the dearest of --sample N clues that draw further (default 30),
                        then walls taken off, put on or moved until it's in the band
+      --score total|density|marginal  max: what to take the most of: the board's points, points
+                       per line drawn, or points gained per line gained (default total)
       --move-budget N  wall moves tried in a tuning round when no single wall helps (default 300)
       --count, --seed, --out as gen
   steps [codes…]       a one-shot's points along the stroke: each hint costing points,
@@ -407,6 +409,7 @@ fn cmd_classic(a: &Args) {
     let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
     let o = ClassicOpts { w, h, target, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())),
         max: match a.get("build").unwrap_or("share") { "share" => false, "max" => true, _ => usage() },
+        score: match a.get("score").unwrap_or("total") { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),
         move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())) };
     let sink = Sink::new(a.get("out"));
