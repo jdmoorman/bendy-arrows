@@ -8,13 +8,15 @@ use crate::difficulty::{difficulty_of, hint_run, Difficulty, HintCount};
 use crate::generator::{port_for, Rng};
 use crate::logic::{LogicState, Opts};
 use crate::model::{OSet, Puzzle};
-use crate::oneshot::{alive, band, black_ok, even_colours, light_ends, ports_at, Fixed, Place};
+use crate::oneshot::{aim_band, alive, black_ok, even_colours, light_ends, ports_at, Fixed, Place};
 
 #[derive(Clone, Debug)]
 pub struct ClassicOpts {
     pub w: usize,
     pub h: usize,
     pub target: Difficulty,
+    /// Points to aim within instead of the target's band.
+    pub range: Option<(u32, u32)>,
     pub place: Place,
     /// Aim for the top of the difficulty's points (else a random total within them).
     pub aim_top: bool,
@@ -94,7 +96,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
     let mut p = Fixed::start(&o.fixed, o.w, o.h);
     let keep = o.fixed.as_ref().map_or_else(OSet::new, |f| f.walls.clone());
     let n = p.n();
-    let (lo, hi) = band(o.target);
+    let (lo, hi) = aim_band(o.target, o.range);
     let total = if o.aim_top { hi } else { lo + rand.below((hi - lo + 1) as usize) as u32 };
     // The ends: two open tiles on the frame, on a board that still has a path between them. A
     // path through every open tile alternates checkerboard colours, so (light open tiles - dark

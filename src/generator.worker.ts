@@ -48,6 +48,8 @@ export interface BuildRequest {
   w: number;
   h: number;
   target: Difficulty;
+  /** Points to aim within instead of the target's band (`target` then only names it). */
+  range?: [number, number];
   place: Place;
   fixed?: string;
   /** Generated black tiles may go beside fixed obstacles. */
@@ -71,7 +73,7 @@ async function build(d: BuildRequest): Promise<GeneratorMessage> {
   }
   // The editor checks `fixed` first ({ check }).
   const template = d.fixed ? decodePuzzle(d.fixed) : null;
-  const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined, ends: template?.endpoints };
+  const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, range: d.range, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined, ends: template?.endpoints };
   const r = (d.build === 'oneshot' ? buildOneShot : buildClassic)(o, d.seed);
   return r ? { type: 'built', seed: d.seed, code: encodePuzzle(r.puzzle), difficulty: r.difficulty, points: r.points } : { type: 'built', seed: d.seed, none: true };
 }

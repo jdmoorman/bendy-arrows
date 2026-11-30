@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encodePuzzle } from '../src/codec';
-import { generateInBackground } from '../src/generator-client';
+import { generateInBackground, hits } from '../src/generator-client';
 import type { BuildRequest, GeneratorMessage } from '../src/generator.worker';
 import { createPuzzle } from '../src/model';
 
@@ -64,6 +64,13 @@ describe('generateInBackground', () => {
     expect(nears.at(-1)).toBe(18);
   });
 
+  it('with a range, takes the lowest seed with points within it', async () => {
+    fakeWorkers((s) => (s === 11 ? ['hard', 25] : s === 13 ? ['hard', 17] : ['hard', 30]), () => 1);
+    const r = await generateInBackground({ ...request, range: [15, 20] }).result;
+    expect(r.seed).toBe(13);
+    expect(r.points).toBe(17);
+  });
+
   it('stops when cancelled', async () => {
     const started = fakeWorkers(() => ['easy', 0], () => 1);
     const run = generateInBackground(request);
@@ -73,5 +80,16 @@ describe('generateInBackground', () => {
     await expect(run.result).rejects.toThrow('Cancelled');
     await new Promise((r) => setTimeout(r, 20));
     expect(started.length).toBe(n);
+  });
+});
+
+describe('hits', () => {
+  it('takes a difficulty, or points within a range that the hints did not get stuck on', () => {
+    expect(hits({ target: 'hard' }, { difficulty: 'hard', points: 12 })).toBe(true);
+    expect(hits({ target: 'hard' }, { difficulty: 'medium', points: 11 })).toBe(false);
+    expect(hits({ target: 'hard', range: [10, 20] }, { difficulty: 'medium', points: 10 })).toBe(true);
+    expect(hits({ target: 'hard', range: [10, 20] }, { difficulty: 'hard', points: 21 })).toBe(false);
+    // Stuck: very hard whatever its points.
+    expect(hits({ target: 'hard', range: [10, 20] }, { difficulty: 'veryhard', points: 15 })).toBe(false);
   });
 });

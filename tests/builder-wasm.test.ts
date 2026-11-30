@@ -16,7 +16,7 @@ beforeAll(async () => {
 
 function ts(b: WasmBuild) {
   const t = b.fixed ? decodePuzzle(b.fixed) : null;
-  const o = { w: t?.w ?? b.w, h: t?.h ?? b.h, target: b.target, place: b.place, fixed: t ? fixedOf(t) : undefined, ends: t?.endpoints };
+  const o = { w: t?.w ?? b.w, h: t?.h ?? b.h, target: b.target, range: b.range, place: b.place, fixed: t ? fixedOf(t) : undefined, ends: t?.endpoints };
   const r = (b.build === 'oneshot' ? buildOneShot : buildClassic)(o, b.seed);
   return r && { code: encodePuzzle(r.puzzle), difficulty: r.difficulty, points: r.points };
 }
@@ -37,13 +37,21 @@ for (const build of ['oneshot', 'classic'] as const) {
     cases.push({ build, w: 5, h: 5, target: 'easy', place: 'walls', seed });
     cases.push({ build, w: 5, h: 5, target: 'medium', place: 'both', seed, fixed: oneEnd });
     cases.push({ build, w: 5, h: 5, target: 'medium', place: 'black', seed, fixed: bothEnds });
+    // A points range (aiming at its top, starting at hard's points).
+    cases.push({ build, w: 5, h: 5, target: 'medium', range: [5, 8], place: 'both', seed });
+    cases.push({ build, w: 5, h: 5, target: 'hard', range: [14, 20], place: 'black', seed });
   }
 }
 
 describe('wasm builders', () => {
-  it.each(cases)('$build $target $place seed $seed $fixed', (b) => {
-    expect(wasm(b)).toEqual(ts(b));
-  });
+  // (Some TS builds take seconds, more with the other test files running.)
+  it.each(cases)(
+    '$build $target $range $place seed $seed $fixed',
+    (b) => {
+      expect(wasm(b)).toEqual(ts(b));
+    },
+    30_000,
+  );
 
   it('builds puzzles, not only none (so the matches above mean something)', () => {
     const built = cases.map((b) => wasm(b)).filter(Boolean);

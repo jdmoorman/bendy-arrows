@@ -1,9 +1,9 @@
-import type { Place } from './build';
+import { band, type Place } from './build';
 import { decodePuzzle, encodePuzzle } from './codec';
 import { checkBoardInBackground, generateInBackground, type GeneratorRun } from './generator-client';
 import type { Near } from './generator.worker';
 import { randomSeed } from './generator';
-import { DIFFICULTIES, DIFFICULTY_NAMES, type Difficulty } from './difficulty';
+import { DIFFICULTIES, DIFFICULTY_NAMES, difficultyOf, type Difficulty } from './difficulty';
 import { ICONS } from './icons';
 import type { Puzzle } from './model';
 import type { Storage } from './storage';
@@ -15,7 +15,8 @@ export interface NewPuzzleContext {
   current: Puzzle;
   onBlank(w: number, h: number): void;
   /** `wanted`: the difficulties asked for. */
-  onGenerated(p: Puzzle, info: { seed: number; difficulty: Difficulty; wanted: Difficulty[] }): void;
+  /** `aim`: what was asked for (a difficulty's name, or a points range); `closest`: none hit it. */
+  onGenerated(p: Puzzle, info: { seed: number; difficulty: Difficulty; points: number; aim: string; closest: boolean }): void;
 }
 
 /** The difficulties as players see them on level cards (see difficulty.ts). */
@@ -26,19 +27,33 @@ const PLACES: [Place, string][] = [
   ['both', 'Both'],
 ];
 
+/** A difficulty, or the points range in `range`. */
+type Target = Difficulty | 'custom';
+/** The most points a custom range can ask for. */
+const MAX_POINTS = 200;
+
 /** The last-used options (the size comes from the sheet's size picker). */
-type Saved = { target: Difficulty; place: Place };
+type Saved = { target: Target; place: Place; range: [number, number] };
 
 function savedOptions(storage: Storage): Saved {
   const o = storage.loadGeneratorOptions() ?? {};
-  const oneOf = <T extends string>(v: unknown, list: [T, string][], d: T): T => (list.some(([k]) => k === v) ? (v as T) : d);
+  const oneOf = <T extends string>(v: unknown, list: T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
+  const r = o.range;
+  const ok = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= MAX_POINTS;
   return {
-    target: oneOf(o.target, DIFFS, 'easy'),
-    place: oneOf(o.place, PLACES, 'black'),
+    target: oneOf<Target>(o.target, [...DIFFICULTIES, 'custom'], 'easy'),
+    place: oneOf(o.place, PLACES.map(([k]) => k), 'black'),
+    range: Array.isArray(r) && ok(r[0]) && ok(r[1]) && r[0] <= r[1] ? [r[0], r[1]] : band('hard'),
   };
 }
 
-/** A row of mutually exclusive buttons. */
+/** A points range as text: 2–11, or 40+ for very hard's (which has no top). */
+const rangeText = ([lo, hi]: [number, number], open = false) => (open ? `${lo}+` : lo === hi ? `${lo}` : `${lo}–${hi}`);
+
+/** A difficulty button's label: its name, and its points under it. */
+const twoLines = (name: string, sub: string) => `<span class="seg-main">${name}</span><span class="seg-sub">${sub}</span>`;
+
+/** A row of mutually exclusive buttons (`options`: each one's value and label, as HTML). */
 function segmented<T extends string>(label: string, options: [T, string][], value: T, onChange: (v: T) => void): HTMLElement {
   const group = el('div', 'segmented');
   group.setAttribute('role', 'group');
@@ -46,6 +61,7 @@ function segmented<T extends string>(label: string, options: [T, string][], valu
   const buttons = options.map(([k, text]) => {
     const b = el('button', 'seg-btn', text);
     b.type = 'button';
+    b.dataset.value = k;
     b.setAttribute('aria-pressed', String(k === value));
     b.addEventListener('click', () => {
       for (const x of buttons) x.setAttribute('aria-pressed', String(x === b));
@@ -116,12 +132,60 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const ends = ctx.current.endpoints.length;
   // What a build keeps: the board's obstacles and ends.
   const kept = [obstacles ? 'obstacles' : '', ends ? (ends === 1 ? 'end' : 'ends') : ''].filter(Boolean).join(' and ');
-  const options = [
-    el('p', 'field-label', 'Difficulty'),
-    segmented('Difficulty', DIFFS, o.target, (v) => {
+  // The difficulties with their points, and a range of points to choose.
+  const customSub = () => rangeText(o.range);
+  const difficulty = segmented(
+    'Difficulty',
+    [...DIFFS.map(([d, name]): [Target, string] => [d, twoLines(name, rangeText(band(d), d === 'veryhard'))]), ['custom', twoLines('Custom', customSub())]],
+    o.target,
+    (v) => {
       o.target = v;
+      rangeRow.classList.toggle('hidden', v !== 'custom');
       save();
-    }),
+    },
+  );
+  difficulty.classList.add('difficulty-picker');
+  const customLabel = difficulty.querySelector<HTMLElement>('[data-value=custom] .seg-sub')!;
+  const pointsInput = (value: number, label: string) => {
+    const i = el('input', 'text-input') as HTMLInputElement;
+    i.type = 'number';
+    i.inputMode = 'numeric';
+    i.min = '0';
+    i.max = String(MAX_POINTS);
+    i.value = String(value);
+    i.setAttribute('aria-label', label);
+    return i;
+  };
+  const loInput = pointsInput(o.range[0], 'Fewest points');
+  const hiInput = pointsInput(o.range[1], 'Most points');
+  // Whole numbers from 0 to MAX_POINTS, the lower first (swapped if typed the other way round).
+  const readRange = () => {
+    const n = (i: HTMLInputElement, d: number) => {
+      const v = Number.parseInt(i.value, 10);
+      return Number.isFinite(v) ? Math.max(0, Math.min(MAX_POINTS, v)) : d;
+    };
+    const a = n(loInput, o.range[0]);
+    const b = n(hiInput, o.range[1]);
+    o.range = a <= b ? [a, b] : [b, a];
+    customLabel.textContent = customSub();
+    save();
+  };
+  const settle = () => {
+    readRange();
+    loInput.value = String(o.range[0]);
+    hiInput.value = String(o.range[1]);
+  };
+  for (const i of [loInput, hiInput]) {
+    i.addEventListener('input', readRange);
+    i.addEventListener('change', settle);
+  }
+  const rangeRow = el('div', 'range-row points-range');
+  rangeRow.append(el('span', 'field-label', 'Points'), loInput, el('span', 'field-label', 'to'), hiInput);
+  rangeRow.classList.toggle('hidden', o.target !== 'custom');
+  const options = [
+    el('p', 'field-label', 'Difficulty (points under each)'),
+    difficulty,
+    rangeRow,
     el('p', 'field-label', 'Puts on'),
     segmented('Puts on', PLACES, o.place, (v) => {
       o.place = v;
@@ -146,7 +210,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
 
   const cancelBtn = el('button', 'btn hidden', '<span>Cancel</span>');
   // While seeds miss the difficulty, the nearest so far (its line in the status takes it).
-  let near: { near: Near; wanted: Difficulty[] } | null = null;
+  let near: { near: Near; aim: string } | null = null;
   const genRow = el('div', 'sheet-row');
   genRow.append(cancelBtn, genBtn);
 
@@ -156,11 +220,11 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   };
   const keepNear = () => {
     if (!near) return;
-    const { near: n, wanted } = near;
+    const { near: n, aim } = near;
     run?.cancel();
     run = null;
     sheet.close();
-    ctx.onGenerated(decodePuzzle(n.code), { seed: n.seed, difficulty: n.difficulty, wanted });
+    ctx.onGenerated(decodePuzzle(n.code), { seed: n.seed, difficulty: n.difficulty, points: n.points, aim, closest: true });
   };
   cancelBtn.addEventListener('click', () => {
     run?.cancel();
@@ -172,12 +236,17 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     const typed = Number.parseInt(seedInput.value, 10);
     const seed = Number.isFinite(typed) ? Math.abs(typed) : randomSeed();
     seedInput.value = String(seed);
-    const wanted = [o.target];
+    if (o.target === 'custom') settle();
+    const range = o.target === 'custom' ? o.range : undefined;
+    // What was asked for, as the status and the editor's message name it.
+    const aim = range ? `${rangeText(range)}-point` : DIFFICULTY_NAMES[o.target as Difficulty].toLowerCase();
     const request = {
       build: builder,
       w: ctx.current.w,
       h: ctx.current.h,
-      target: o.target,
+      // With a range, the difficulty of its fewest points (only a name: the range is the aim).
+      target: range ? difficultyOf({ points: range[0], stuck: false }) : (o.target as Difficulty),
+      range,
       place: o.place,
       fixed: kept ? encodePuzzle({ ...ctx.current, oneShot: false }) : undefined,
       seed,
@@ -195,13 +264,13 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       if (run !== thisRun) return;
       counter.textContent = `Generating… (${tried} seed${tried === 1 ? '' : 's'} tried)`;
       if (n && n.seed !== near?.near.seed) {
-        near = { near: n, wanted };
+        near = { near: n, aim };
         const d = n;
         const take = el('button', 'link-btn', `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed})`);
         take.type = 'button';
         take.title = 'Stop and use this puzzle';
         take.addEventListener('click', keepNear);
-        nearLine.replaceChildren(document.createElement('br'), `No ${DIFFICULTY_NAMES[o.target].toLowerCase()} yet. Closest so far: `, take, '.');
+        nearLine.replaceChildren(document.createElement('br'), `No ${aim} puzzle yet. Closest so far: `, take, '.');
       }
     });
     run = thisRun;
@@ -210,7 +279,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       if (run !== thisRun) return;
       run = null;
       sheet.close();
-      ctx.onGenerated(r.puzzle, { seed: r.seed ?? seed, difficulty: r.difficulty, wanted });
+      ctx.onGenerated(r.puzzle, { seed: r.seed, difficulty: r.difficulty, points: r.points, aim, closest: false });
     } catch (err) {
       if (run !== thisRun) return;
       run = null;

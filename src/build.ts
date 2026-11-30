@@ -215,6 +215,12 @@ export function band(d: Difficulty): [number, number] {
 
 const RANK: Record<Difficulty, number> = { easy: 0, medium: 1, hard: 2, veryhard: 3 };
 
+/**
+ * Whether a build aims at the top of its points (else a random total within them): for hard and
+ * very hard, or a range starting at hard's points or more.
+ */
+const aimsTop = (o: { target: Difficulty; range?: [number, number] }) => (o.range ? o.range[0] >= band('hard')[0] : RANK[o.target] >= RANK.hard);
+
 /** A change to the board: a black tile or a wall. */
 type Change = { black: number } | { wall: number };
 
@@ -245,6 +251,8 @@ export interface BuildOptions {
   w: number;
   h: number;
   target: Difficulty;
+  /** Points to aim within instead of the target's band. */
+  range?: [number, number];
   place: Place;
   /** Obstacles to start from (the board's size is then theirs). */
   fixed?: Fixed;
@@ -265,8 +273,8 @@ export function buildOneShot(o: BuildOptions, seed: number): BuildResult | null 
   const { w, h, fixed } = o;
   const p = start(fixed, w, h);
   const n = cellCount(p);
-  const [lo, hi] = band(o.target);
-  const total = RANK[o.target] >= RANK.hard ? hi : lo + rand.below(hi - lo + 1);
+  const [lo, hi] = o.range ?? band(o.target);
+  const total = aimsTop(o) ? hi : lo + rand.below(hi - lo + 1);
   // The tail: a random open tile on the frame. With fixed obstacles, the ends' colours are
   // picked as a path through the open tiles needs them; without, any (a black tile evens them).
   const light = lightOf(p);
@@ -418,8 +426,8 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
   let p = start(fixed, w, h);
   const keep = new Set(fixed?.walls ?? []);
   const n = cellCount(p);
-  const [lo, hi] = band(o.target);
-  const total = RANK[o.target] >= RANK.hard ? hi : lo + rand.below(hi - lo + 1);
+  const [lo, hi] = o.range ?? band(o.target);
+  const total = aimsTop(o) ? hi : lo + rand.below(hi - lo + 1);
   const max = o.place !== 'black';
   // The ends: two open tiles on the frame, (light open tiles - dark ones) + 1 of them light.
   const light = lightOf(p);

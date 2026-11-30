@@ -1,4 +1,5 @@
 import { band } from './build';
+import { difficultyOf } from './difficulty';
 import { decodePuzzle, encodePuzzle } from './codec';
 import { type Difficulty, type FillResult, type GoalFailure, type SimplifyGoal } from './generator';
 import type { LogicOptions, RuleId } from './logic';
@@ -6,8 +7,8 @@ import type { BuildRequest, GeneratorMessage, GeneratorRequest, Near } from './g
 import type { Puzzle } from './model';
 
 export interface GeneratorRun {
-  /** The puzzle, its difficulty, and the seed that made it (a build may move on from the one asked for). */
-  result: Promise<{ puzzle: Puzzle; difficulty: Difficulty; seed?: number }>;
+  /** The puzzle, its difficulty and points, and the seed that made it (a build may move on from the one asked for). */
+  result: Promise<{ puzzle: Puzzle; difficulty: Difficulty; points: number; seed: number }>;
   cancel(): void;
 }
 
@@ -18,8 +19,18 @@ function poolSize(): number {
 }
 
 /**
- * Build seeds from `opts.seed` on, several at once on background workers, until one rates the
- * target difficulty. The result is the lowest such seed, as if they were tried one by one, so
+ * Whether a build hits the target: rates its difficulty, or with a range, has points within it
+ * (and isn't a board the hints got stuck on, whose points don't count).
+ */
+export function hits(opts: Pick<BuildRequest, 'target' | 'range'>, b: { difficulty: Difficulty; points: number }): boolean {
+  if (!opts.range) return b.difficulty === opts.target;
+  const [lo, hi] = opts.range;
+  return b.points >= lo && b.points <= hi && b.difficulty === difficultyOf({ points: b.points, stuck: false });
+}
+
+/**
+ * Build seeds from `opts.seed` on, several at once on background workers, until one hits the
+ * target (see `hits`). The result is the lowest such seed, as if they were tried one by one, so
  * the same options and seed always give the same puzzle. `onProgress`: seeds tried so far, and
  * the build nearest the target among them (the lowest seed of the nearest).
  */
@@ -29,12 +40,12 @@ export function generateInBackground(opts: BuildRequest, onProgress?: (tried: nu
   const result = new Promise<Done>((resolve, reject) => (settle = { resolve, reject }));
   const workers: Worker[] = [];
   const stop = () => workers.forEach((w) => w.terminate());
-  const [lo, hi] = band(opts.target);
+  const [lo, hi] = opts.range ?? band(opts.target);
   const off = (points: number) => (points < lo ? lo - points : Math.max(0, points - hi));
   let next = opts.seed;
   let tried = 0;
   let near: Near | undefined;
-  let hit: { code: string; difficulty: Difficulty; seed: number } | null = null;
+  let hit: Near | null = null;
   const pending = new Set<number>();
   const send = (w: Worker) => {
     // Past a hit, no seed can beat it.
@@ -55,8 +66,8 @@ export function generateInBackground(opts: BuildRequest, onProgress?: (tried: nu
       pending.delete(m.seed);
       tried++;
       if (!('none' in m)) {
-        if (m.difficulty === opts.target) {
-          if (!hit || m.seed < hit.seed) hit = { code: m.code, difficulty: m.difficulty, seed: m.seed };
+        if (hits(opts, m)) {
+          if (!hit || m.seed < hit.seed) hit = { code: m.code, difficulty: m.difficulty, points: m.points, seed: m.seed };
         } else if (!near || off(m.points) < off(near.points) || (off(m.points) === off(near.points) && m.seed < near.seed)) {
           near = { code: m.code, difficulty: m.difficulty, points: m.points, seed: m.seed };
         }
@@ -66,7 +77,7 @@ export function generateInBackground(opts: BuildRequest, onProgress?: (tried: nu
         const h = hit;
         if ([...pending].every((s) => s > h.seed)) {
           stop();
-          settle.resolve({ puzzle: decodePuzzle(h.code), difficulty: h.difficulty, seed: h.seed });
+          settle.resolve({ puzzle: decodePuzzle(h.code), difficulty: h.difficulty, points: h.points, seed: h.seed });
         }
         return;
       }

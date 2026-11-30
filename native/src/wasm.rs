@@ -1,8 +1,9 @@
-//! The builders for the editor's Magic, built for wasm32 (see src/generator-wasm.ts). Plain
+//! The builders for the editor's Magic, built for wasm32 (see src/builder-wasm.ts). Plain
 //! exports, no bindings: the page writes a request into memory from `alloc`, calls `build`, and
 //! reads the reply (its length returned, at `reply`).
 //!
-//! Request: `oneshot|classic TARGET PLACE SEED W H [CODE]`, with CODE the board to build on (its
+//! Request: `oneshot|classic TARGET PLACE SEED W H [CODE]`, with TARGET a difficulty or a
+//! points range `LO-HI`, CODE the board to build on (its
 //! walls and black tiles stay, and its ends). Reply: `CODE DIFFICULTY POINTS`, `none` (the seed
 //! makes no puzzle) or `error MESSAGE`. The same options as `ba oneshot` and `ba classic` with
 //! their defaults, so the same puzzles as build.ts.
@@ -10,7 +11,7 @@
 use crate::classic::{classic, ClassicOpts, Score};
 use crate::codec;
 use crate::difficulty::Difficulty;
-use crate::oneshot::{one_shot, Fixed, OneOpts, Place};
+use crate::oneshot::{aims_top, one_shot, parse_range, Fixed, OneOpts, Place};
 use std::cell::RefCell;
 
 thread_local! {
@@ -58,7 +59,12 @@ fn run(req: &str) -> Result<String, String> {
     let [kind, target, place, seed, w, h, rest @ ..] = words.as_slice() else {
         return Err(format!("bad request: {req}"));
     };
-    let target = Difficulty::parse(target).ok_or("bad difficulty")?;
+    // A difficulty, or a points range (the difficulty then only names it).
+    let range = if target.contains('-') { Some(parse_range(target).ok_or("bad points range")?) } else { None };
+    let target = match range {
+        Some(_) => Difficulty::Easy,
+        None => Difficulty::parse(target).ok_or("bad difficulty")?,
+    };
     let place = match *place {
         "black" => Place::Black,
         "walls" => Place::Walls,
@@ -77,11 +83,11 @@ fn run(req: &str) -> Result<String, String> {
     };
     let fixed = template.as_ref().map(|p| Fixed::new(p, false));
     let ends = template.map(|p| p.endpoints).unwrap_or_default();
-    let aim_top = target >= Difficulty::Hard;
+    let aim_top = aims_top(target, range);
     let walls = matches!(place, Place::Walls | Place::Both);
     let built = match *kind {
         "oneshot" => one_shot(
-            &OneOpts { w, h, target, place, aim_top, overshoot: 1.0, cap: false, marginal: false, move_budget: 300, pair_budget: 25, fixed, ends },
+            &OneOpts { w, h, target, range, place, aim_top, overshoot: 1.0, cap: false, marginal: false, move_budget: 300, pair_budget: 25, fixed, ends },
             seed,
         )
         .map(|r| (r.puzzle, r.tier, r.points)),
@@ -90,6 +96,7 @@ fn run(req: &str) -> Result<String, String> {
                 w,
                 h,
                 target,
+                range,
                 place,
                 aim_top,
                 overshoot: 1.0,

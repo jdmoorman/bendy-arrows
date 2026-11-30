@@ -49,6 +49,8 @@ fn usage() -> ! {
                        ends included)
       --keep-ends      keep the ends of --fixed's CODE too (both, or the one there with the
                        other picked)
+      --points LO-HI   aim for points within LO to HI instead of --difficulty's (aiming at
+                       the top when LO is hard's or more)
       --cap            turn down placements taking the points past the band (only the finished
                        board must be in it otherwise)
       --count, --seed, --out as gen
@@ -68,7 +70,7 @@ fn usage() -> ! {
                        per line drawn, or points gained per line gained (default marginal with
                        walls, which tuning needs, else total)
       --move-budget N  wall moves tried in a tuning round when no single wall helps (default 300)
-      --fixed CODE, --black-near-fixed, --keep-ends  as oneshot
+      --fixed CODE, --black-near-fixed, --keep-ends, --points  as oneshot
       --count, --seed, --out as gen
   show [codes…]        draw puzzles as text: ### black tiles, | and --- walls, arrows the ends
                        (the entrance pointing in, the exit out); --solution draws the path too
@@ -459,12 +461,13 @@ fn cmd_oneshot(a: &Args) {
         "both" => Place::Both,
         _ => usage(),
     };
-    let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
+    let range = a.get("points").map(|s| oneshot::parse_range(s).unwrap_or_else(|| usage()));
+    let aim_top = a.get("aim").map_or(oneshot::aims_top(target, range), |s| s == "top");
     if a.has("marginal") && !matches!(place, oneshot::Place::Walls | oneshot::Place::Both) {
         eprintln!("--marginal needs walls to tune: --place walls or both");
         std::process::exit(2);
     }
-    let o = OneOpts { w, h, target, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a) };
+    let o = OneOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a) };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;
@@ -572,14 +575,15 @@ fn cmd_classic(a: &Args) {
         "both" => oneshot::Place::Both,
         _ => usage(),
     };
-    let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
+    let range = a.get("points").map(|s| oneshot::parse_range(s).unwrap_or_else(|| usage()));
+    let aim_top = a.get("aim").map_or(oneshot::aims_top(target, range), |s| s == "top");
     // Marginal builds overshoot, and only walls can be tuned back.
     let walls = matches!(place, oneshot::Place::Walls | oneshot::Place::Both);
     if a.get("score") == Some("marginal") && !walls {
         eprintln!("--score marginal needs walls to tune: --place walls or both");
         std::process::exit(2);
     }
-    let o = ClassicOpts { w, h, target, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())),
+    let o = ClassicOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())),
         max: match a.get("build").unwrap_or(if walls { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
         score: match a.get("score").unwrap_or(if walls { "marginal" } else { "total" }) { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),

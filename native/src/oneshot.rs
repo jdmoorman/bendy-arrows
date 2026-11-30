@@ -121,6 +121,8 @@ pub struct OneOpts {
     pub w: usize,
     pub h: usize,
     pub target: Difficulty,
+    /// Points to aim within instead of the target's band.
+    pub range: Option<(u32, u32)>,
     pub place: Place,
     /// Aim for the top of the difficulty's points (else a random total within them).
     pub aim_top: bool,
@@ -160,6 +162,27 @@ pub(crate) fn band(d: Difficulty) -> (u32, u32) {
         // Very hard has no top; 80 stands in for one (stuck boards don't count).
         Difficulty::VeryHard => (40, 80),
     }
+}
+
+/// The points a build aims within: `range`, else the band of `target`.
+pub fn aim_band(target: Difficulty, range: Option<(u32, u32)>) -> (u32, u32) {
+    range.unwrap_or_else(|| band(target))
+}
+
+/// Whether a build aims at the top of its points (else a random total within them): for hard
+/// and very hard, or a range starting at hard's points or more.
+pub fn aims_top(target: Difficulty, range: Option<(u32, u32)>) -> bool {
+    match range {
+        Some((lo, _)) => lo >= band(Difficulty::Hard).0,
+        None => target >= Difficulty::Hard,
+    }
+}
+
+/// `LO-HI` as a points range (LO at most HI).
+pub fn parse_range(s: &str) -> Option<(u32, u32)> {
+    let (lo, hi) = s.split_once('-')?;
+    let (lo, hi) = (lo.parse().ok()?, hi.parse().ok()?);
+    (lo <= hi).then_some((lo, hi))
 }
 
 /// A change to the board.
@@ -303,7 +326,7 @@ pub fn one_shot(o: &OneOpts, seed: u64) -> Option<OneResult> {
     let (w, h) = (o.w, o.h);
     let mut p = Fixed::start(&o.fixed, w, h);
     let n = p.n();
-    let (lo, hi) = band(o.target);
+    let (lo, hi) = aim_band(o.target, o.range);
     let total = if o.aim_top { hi } else { lo + rand.below((hi - lo + 1) as usize) as u32 };
     // The tail: a random open tile on the frame. With fixed obstacles, the ends' colours are
     // picked as a path through the open tiles needs them (see `light_ends`); without, any (a
@@ -387,7 +410,7 @@ fn run(p: &Puzzle) -> (Progress, Vec<usize>) {
 /// drawn by then is taken (the first within half a point, trying them in random order).
 fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Option<OneResult> {
     let n = p.n();
-    let (_, hi) = band(o.target);
+    let (_, hi) = aim_band(o.target, o.range);
     let (mut at, mut tiles) = run(&p);
     for _ in 0..4 * n {
         let open = n - p.blocked.len();
@@ -589,7 +612,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
     }
     let mut hc = difficulty_points(&p, None, &Opts::default());
     if o.marginal && !hc.stuck {
-        let (lo, hi) = band(o.target);
+        let (lo, hi) = aim_band(o.target, o.range);
         let (h0, st0) = hint_run(&p, None, &Opts::default());
         let keep = o.fixed.as_ref().map_or_else(OSet::new, |f| f.walls.clone());
         (p, hc) = tune(p, h0, st0, (lo, hi), &keep, o.move_budget, &mut rand, seed);

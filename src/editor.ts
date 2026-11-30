@@ -343,17 +343,16 @@ export class EditorView {
         this.plan.clear();
         this.edit(() => createPuzzle(w, h));
       },
-      onGenerated: (p, { seed, difficulty, wanted }) => {
+      onGenerated: (p, { seed, difficulty, points, aim, closest }) => {
         this.marksStillFit = false;
         this.replaced = true;
         this.plan.clear();
         this.edit(() => p);
         const word = (d: string) => (d === 'veryhard' ? 'very hard' : d);
-        const note =
-          !wanted.length || wanted.includes(difficulty) ? '' : ' (none of the chosen difficulties turned up, so this is the closest)';
+        const note = closest ? ` (the closest to ${aim} so far)` : '';
         const obstacles = p.walls.size + p.blocked.size;
         this.setMessage(
-          `Generated ${difficulty === 'easy' ? 'an' : 'a'} ${word(difficulty)} puzzle with ${obstacles} obstacle${obstacles === 1 ? '' : 's'}${note} · seed ${seed}`,
+          `Generated ${difficulty === 'easy' ? 'an' : 'a'} ${word(difficulty)} puzzle (${points} point${points === 1 ? '' : 's'}) with ${obstacles} obstacle${obstacles === 1 ? '' : 's'}${note} · seed ${seed}`,
           'success',
         );
       },
