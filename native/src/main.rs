@@ -40,16 +40,17 @@ fn usage() -> ! {
       --count, --seed, --out as gen
   oneshot              one-shots built up hint by hint from the tail (no hidden path)
       --size WxH       (default 7x7)
-      --difficulty easy|medium|hard  (default easy)
+      --difficulty easy|medium|hard|veryhard  (default easy)
       --place black|walls|both|grow  (default black)
       --fill A-B       growing: share of the board to open (default 0.8-1)
       --aim top|random points to aim for: the top of the band, or random within it
-                       (default top for hard, random otherwise)
+                       (default top for hard and very hard, random otherwise)
       --per-line X     hints expected per line left (default 1)
       --lumpy          ask for 0-point or the dearest hints, not costs either side of the aim
       --pairs          try pairs of placements whenever no single one gives the aim
       --stepwise       judge placements by the next hint alone (default: rate the whole
                        board until the hints stop, against the target's share)
+      --overshoot X    aim X times the target at the start, easing to it by the end (default 1)
       --count, --seed, --out as gen
   pick [files…]        pick a pack from finds (codes, one per line, or on stdin)
       --count N        how many (default 50)
@@ -360,17 +361,17 @@ fn cmd_oneshot(a: &Args) {
             (x.parse().unwrap_or_else(|_| usage()), y.parse().unwrap_or_else(|_| usage()))
         }
     };
-    let aim_top = a.get("aim").map_or(target == difficulty::Difficulty::Hard, |s| s == "top");
+    let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
     let hints_per_line = a.get("per-line").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage()));
-    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), pairs: a.has("pairs"), whole: !a.has("stepwise") };
+    let o = OneOpts { w, h, target, place, fill, aim_top, hints_per_line, lumpy: a.has("lumpy"), pairs: a.has("pairs"), whole: !a.has("stepwise"), overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())) };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;
         let q = model::tall(&r.puzzle);
         let code = codec::encode(&q, target.level());
         Some(format!(
-            "{{\"seed\":{},\"code\":\"{}\",\"size\":\"{}x{}\",\"difficulty\":\"{}\",\"points\":{},\"built\":{},\"hints\":{},\"black\":{},\"walls\":{}}}",
-            seed, code, q.w, q.h, target.name(), r.points, r.built, r.hints, q.blocked.len(), q.walls.len()
+            "{{\"seed\":{},\"code\":\"{}\",\"size\":\"{}x{}\",\"difficulty\":\"{}\",\"points\":{},\"built\":{},\"black\":{},\"walls\":{}}}",
+            seed, code, q.w, q.h, target.name(), r.points, r.built, q.blocked.len(), q.walls.len()
         ))
     }, |line| sink.line(line));
 }

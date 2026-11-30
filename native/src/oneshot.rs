@@ -39,6 +39,8 @@ pub struct OneOpts {
     /// Judge each placement by rating the board from the start until the hints stop, against
     /// the target's share for the stroke drawn by then (else hint by hint, by `aim_cost`).
     pub whole: bool,
+    /// What the target is scaled by at the start of a whole-board build (1: not at all).
+    pub overshoot: f64,
 }
 
 pub struct OneResult {
@@ -46,7 +48,6 @@ pub struct OneResult {
     pub points: u32,
     /// The points the build counted (the final rating may differ, as hints may change).
     pub built: u32,
-    pub hints: usize,
 }
 
 /// A difficulty's points: the fewest and the most.
@@ -55,6 +56,7 @@ fn band(d: Difficulty) -> (u32, u32) {
         Difficulty::Easy => (0, 1),
         Difficulty::Medium => (2, 11),
         Difficulty::Hard => (12, 39),
+        // Very hard has no top; 80 stands in for one (stuck boards don't count).
         Difficulty::VeryHard => (40, 80),
     }
 }
@@ -87,12 +89,11 @@ impl Change {
     }
 }
 
-/// Where the hints have got to: the lines and X marks, the points so far and the hints taken.
+/// Where the hints have got to: the lines and X marks, and the points so far.
 #[derive(Clone)]
 struct Progress {
     st: LogicState,
     points: u32,
-    hints: usize,
 }
 
 /// The next hint along the stroke, as `difficulty_points` takes it (the cheap rules first).
@@ -121,13 +122,13 @@ fn take(p: &Puzzle, at: &Progress) -> Option<(Progress, u32)> {
         xs.insert(e);
     }
     let pts = hint_points(&d);
-    Some((Progress { st: LogicState { segs, xs }, points: at.points + pts, hints: at.hints + 1 }, pts))
+    Some((Progress { st: LogicState { segs, xs }, points: at.points + pts }, pts))
 }
 
 /// The hints from the start again, until the stroke is at least `tiles` long; None if they
 /// stop sooner or draw a different stroke.
 fn replay(p: &Puzzle, tiles: &[usize]) -> Option<Progress> {
-    let mut at = Progress { st: LogicState::default(), points: 0, hints: 0 };
+    let mut at = Progress { st: LogicState::default(), points: 0 };
     for _ in 0..=4 * p.edge_count() {
         let (now, _) = stroke_from(p, &at.st.segs);
         let k = now.len().min(tiles.len());
@@ -281,7 +282,7 @@ pub fn one_shot(o: &OneOpts, seed: u64) -> Option<OneResult> {
     if o.whole {
         return whole(o, seed, rand, p, total, want_open, exit_last);
     }
-    let mut at = Progress { st: LogicState::default(), points: 0, hints: 0 };
+    let mut at = Progress { st: LogicState::default(), points: 0 };
     for _ in 0..8 * n {
         let (tiles, _) = stroke_from(&p, &at.st.segs);
         let head = *tiles.last().unwrap();
@@ -446,12 +447,12 @@ pub fn one_shot(o: &OneOpts, seed: u64) -> Option<OneResult> {
         why(seed, &format!("rated {} stuck {} (built {}) symmetric {}", hc.points, hc.stuck, at.points, is_symmetric(&p)));
         return None;
     }
-    Some(OneResult { points: hc.points, built: at.points, hints: at.hints, puzzle: p })
+    Some(OneResult { points: hc.points, built: at.points, puzzle: p })
 }
 
 /// The hints from the start until they stop: how far they got and the stroke's tiles.
 fn run(p: &Puzzle) -> (Progress, Vec<usize>) {
-    let mut at = Progress { st: LogicState::default(), points: 0, hints: 0 };
+    let mut at = Progress { st: LogicState::default(), points: 0 };
     for _ in 0..=4 * p.edge_count() {
         match take(p, &at) {
             Some((x, _)) => at = x,
@@ -531,7 +532,10 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
                 return None;
             }
             let q_open = q.n() - q.blocked.len();
-            let share = total as f64 * q_tiles.len() as f64 / q_open.max(want_open) as f64;
+            // The target scaled by `overshoot` at the start, easing down to the target itself
+            // by the end, then taken in proportion to the stroke drawn.
+            let f = q_tiles.len() as f64 / q_open.max(want_open) as f64;
+            let share = total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f;
             let off = (prog.points as f64 - share).abs();
             Some((q, prog, q_tiles, off))
         };
@@ -577,5 +581,5 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
         why(seed, &format!("rated {} stuck {} (built {}) symmetric {}", hc.points, hc.stuck, at.points, is_symmetric(&p)));
         return None;
     }
-    Some(OneResult { points: hc.points, built: at.points, hints: at.hints, puzzle: p })
+    Some(OneResult { points: hc.points, built: at.points, puzzle: p })
 }
