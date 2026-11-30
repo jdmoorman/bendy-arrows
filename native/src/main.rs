@@ -426,6 +426,42 @@ fn fixed_of(a: &Args, default: (usize, usize)) -> ((usize, usize), Option<onesho
         eprintln!("--fixed: no path goes through every open tile; pinched at (row,column) {}", at.join(", "));
         std::process::exit(2);
     }
+    // Then the solver, for pairs of ends on the frame (of the colours a path needs) until one has a
+    // path. Colours further off than the ends make up are evened by generated black tiles, so
+    // those boards aren't checked here.
+    let light = |c: usize| (c / p.w + c % p.w) % 2 == 0;
+    let tilt: i32 = open.iter().map(|&c| if light(c) { 1 } else { -1 }).sum();
+    if (-1..=1).contains(&tilt) {
+        let frame: Vec<usize> = open.iter().copied().filter(|&c| !oneshot::ports_at(&p, c).is_empty()).collect();
+        let lights = |a: usize, b: usize| light(a) as i32 + light(b) as i32;
+        let opts = solver::SolveOpts { max_solutions: 1, node_limit: 200_000, ..Default::default() };
+        let (mut found, mut unsure) = (false, false);
+        'pairs: for (i, &x) in frame.iter().enumerate() {
+            for &y in &frame[i + 1..] {
+                if lights(x, y) != tilt + 1 {
+                    continue;
+                }
+                let mut q = p.clone();
+                q.endpoints = vec![oneshot::ports_at(&p, x)[0], oneshot::ports_at(&p, y)[0]];
+                match solver::solve(&q, &opts).status {
+                    solver::Status::None => {}
+                    solver::Status::Aborted => unsure = true,
+                    _ => {
+                        found = true;
+                        break 'pairs;
+                    }
+                }
+            }
+        }
+        if !found {
+            if unsure {
+                eprintln!("--fixed: no path found between any two ends on the frame (some searches gave up)");
+            } else {
+                eprintln!("--fixed: no path goes through every open tile, between any two ends on the frame");
+                std::process::exit(2);
+            }
+        }
+    }
     ((p.w, p.h), Some(oneshot::Fixed::new(&p, a.has("black-near-fixed"))))
 }
 
