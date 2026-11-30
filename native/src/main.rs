@@ -70,7 +70,8 @@ fn usage() -> ! {
                        per line drawn, or points gained per line gained (default total)
       --move-budget N  wall moves tried in a tuning round when no single wall helps (default 300)
       --count, --seed, --out as gen
-  show [codes…]        draw puzzles as text: ### black tiles, | and --- walls, v ^ < > the ends
+  show [codes…]        draw puzzles as text: ### black tiles, | and --- walls, arrows the ends
+                       (the entrance pointing in, the exit out)
   steps [codes…]       a one-shot's points along the stroke: each hint costing points,
                        as [tiles drawn before it, rule, points]
   pick [files…]        pick a pack from finds (codes, one per line, or on stdin)
@@ -401,17 +402,19 @@ fn cmd_show(a: &Args) {
     use model::Side;
     for code in &a.rest {
         let p = codec::decode(code).unwrap_or_else(|e| panic!("{code}: {e}"));
+        // The entrance's arrow points into the board, the exit's out of it.
         let ends: Vec<(usize, Side)> = p.endpoints.iter().map(|&e| (p.port_cell(e), p.port_side(e).0)).collect();
-        let end = |c: usize, side: Side| ends.iter().any(|&(x, s)| x == c && s == side);
+        let end = |c: usize, side: Side| ends.iter().position(|&(x, s)| x == c && s == side);
+        let arrow = |c: usize, side: Side, inward: char, outward: char| end(c, side).map(|i| if i == 0 { inward } else { outward });
         let mut out = String::new();
         for r in 0..=p.h {
             // The line above row r (or below the last row).
             out.push('+');
             for c in 0..p.w {
                 let seg = if r == 0 {
-                    if end(c, Side::Top) { " v " } else { "---" }
+                    match arrow(c, Side::Top, 'v', '^') { Some('v') => " v ", Some(_) => " ^ ", None => "---" }
                 } else if r == p.h {
-                    if end((r - 1) * p.w + c, Side::Bottom) { " ^ " } else { "---" }
+                    match arrow((r - 1) * p.w + c, Side::Bottom, '^', 'v') { Some('^') => " ^ ", Some(_) => " v ", None => "---" }
                 } else if p.walls.has(p.edge_between((r - 1) * p.w + c, r * p.w + c).unwrap()) {
                     "---"
                 } else {
@@ -427,7 +430,7 @@ fn cmd_show(a: &Args) {
             for c in 0..p.w {
                 let t = r * p.w + c;
                 out.push(if c == 0 {
-                    if end(t, Side::Left) { '>' } else { '|' }
+                    arrow(t, Side::Left, '>', '<').unwrap_or('|')
                 } else if p.walls.has(p.edge_between(t - 1, t).unwrap()) {
                     '|'
                 } else {
@@ -435,7 +438,7 @@ fn cmd_show(a: &Args) {
                 });
                 out.push_str(if p.blocked.has(t) { "###" } else { "   " });
             }
-            out.push(if end(r * p.w + p.w - 1, Side::Right) { '<' } else { '|' });
+            out.push(arrow(r * p.w + p.w - 1, Side::Right, '<', '>').unwrap_or('|'));
             out.push('\n');
         }
         println!("{code}\n{out}");
