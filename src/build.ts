@@ -23,6 +23,7 @@ import {
   portEnd,
   portId,
   portSide,
+  type End,
   type Puzzle,
   type Side,
   clonePuzzle,
@@ -247,6 +248,11 @@ export interface BuildOptions {
   place: Place;
   /** Obstacles to start from (the board's size is then theirs). */
   fixed?: Fixed;
+  /**
+   * Ends to keep (none, one or both, in order: a one-shot's tail first); the build picks the
+   * rest as it would.
+   */
+  ends?: End[];
 }
 
 /**
@@ -269,10 +275,18 @@ export function buildOneShot(o: BuildOptions, seed: number): BuildResult | null 
     !fixed || (other === undefined ? want === 1 || light(c) === (want === 2) : want === 1 ? light(c) !== light(other) : light(c) === (want === 2));
   const frame: number[] = [];
   for (let c = 0; c < n; c++) if (!p.blocked.has(c) && portsAt(p, c).length) frame.push(c);
-  const firsts = frame.filter((c) => colourOk(c));
-  if (!firsts.length) return null;
-  const tail = rand.pick(firsts);
-  p.endpoints = [portFor(p, tail, () => rand.float())];
+  const given = o.ends ?? [];
+  let tail: number;
+  if (given.length) {
+    tail = portCell(p, given[0].port);
+    p.endpoints = [{ ...given[0] }];
+  } else {
+    const firsts = frame.filter((c) => colourOk(c));
+    if (!firsts.length) return null;
+    tail = rand.pick(firsts);
+    p.endpoints = [portFor(p, tail, () => rand.float())];
+  }
+  if (p.blocked.has(tail)) return null;
   const [side] = portSide(p, p.endpoints[0].port);
   const across: Side = side === 'top' ? 'bottom' : side === 'bottom' ? 'top' : side === 'left' ? 'right' : 'left';
   const len = across === 'top' || across === 'bottom' ? w : h;
@@ -282,7 +296,10 @@ export function buildOneShot(o: BuildOptions, seed: number): BuildResult | null 
     if (!p.blocked.has(portCell(p, q)) && colourOk(portCell(p, q), tail)) acrosses.push(q);
   }
   const far = frame.filter((c) => c !== tail && colourOk(c, tail));
-  if (acrosses.length && (!far.length || rand.float() < 0.75)) p.endpoints.push(portEnd(rand.pick(acrosses)));
+  if (given.length > 1) {
+    if (p.blocked.has(portCell(p, given[1].port))) return null;
+    p.endpoints.push({ ...given[1] });
+  } else if (acrosses.length && (!far.length || rand.float() < 0.75)) p.endpoints.push(portEnd(rand.pick(acrosses)));
   else if (far.length) p.endpoints.push(portFor(p, rand.pick(far), () => rand.float()));
   else return null;
   p.oneShot = true;
@@ -409,14 +426,25 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
   const want = lightEnds(p);
   const frame: number[] = [];
   for (let c = 0; c < n; c++) if (!p.blocked.has(c) && portsAt(p, c).length) frame.push(c);
-  const firsts = frame.filter((c) => want === 1 || light(c) === (want === 2));
-  if (!firsts.length) return null;
-  const a = rand.pick(firsts);
-  const others = frame.filter((c) => c !== a && (want === 1 ? light(c) !== light(a) : light(c) === (want === 2)));
-  if (!others.length) return null;
-  const b = rand.pick(others);
-  const ea = portFor(p, a, () => rand.float());
-  p.endpoints = [ea, portFor(p, b, () => rand.float())];
+  // Kept ends stay as they are; the rest are picked.
+  const [ga, gb] = o.ends ?? [];
+  let a: number;
+  if (ga) a = portCell(p, ga.port);
+  else {
+    const firsts = frame.filter((c) => want === 1 || light(c) === (want === 2));
+    if (!firsts.length) return null;
+    a = rand.pick(firsts);
+  }
+  let b: number;
+  if (gb) b = portCell(p, gb.port);
+  else {
+    const others = frame.filter((c) => c !== a && (want === 1 ? light(c) !== light(a) : light(c) === (want === 2)));
+    if (!others.length) return null;
+    b = rand.pick(others);
+  }
+  if (p.blocked.has(a) || p.blocked.has(b)) return null;
+  const ea = ga ? { ...ga } : portFor(p, a, () => rand.float());
+  p.endpoints = [ea, gb ? { ...gb } : portFor(p, b, () => rand.float())];
   if (fixed && !evenColours(p, fixed, rand)) return null;
   if (!alive(p, EMPTY)) return null;
   const ends = endpointCells(p);
@@ -577,20 +605,29 @@ export function templateProblem(p: Puzzle, blackNear = false): string | null {
   const fixed = fixedOf(p, blackNear);
   const light = lightOf(p);
   const want = lightEnds(p);
+  // The board's own ends (as a build keeps them) are tried as they are, whatever their colours.
   const frame = open.filter((c) => portsAt(p, c).length);
+  const at = (c: number) => portEnd(portsAt(p, c)[0]);
+  const [ga, gb] = p.endpoints;
+  const pairs: [End, End][] = [];
+  if (ga && gb) pairs.push([ga, gb]);
+  else if (ga) for (const y of frame) y !== portCell(p, ga.port) && pairs.push([ga, at(y)]);
+  else for (let i = 0; i < frame.length; i++) for (const y of frame.slice(i + 1)) if (+light(frame[i]) + +light(y) === want) pairs.push([at(frame[i]), at(y)]);
   const rand = new Rng(0);
   let unsure = false;
-  for (let i = 0; i < frame.length; i++) {
-    for (const y of frame.slice(i + 1)) {
-      const x = frame[i];
-      if (+light(x) + +light(y) !== want) continue;
-      const q = clonePuzzle(p);
-      q.endpoints = [portEnd(portsAt(p, x)[0]), portEnd(portsAt(p, y)[0])];
-      if (!evenColours(q, fixed, rand)) continue;
-      const s = solve(q, { maxSolutions: 1, nodeLimit: 200_000 }).status;
-      if (s === 'aborted') unsure = true;
-      else if (s !== 'none') return null;
-    }
+  for (const [x, y] of pairs) {
+    if (p.blocked.has(portCell(p, x.port)) || p.blocked.has(portCell(p, y.port))) continue;
+    const q = clonePuzzle(p);
+    q.endpoints = [x, y];
+    if (!evenColours(q, fixed, rand)) continue;
+    const s = solve(q, { maxSolutions: 1, nodeLimit: 200_000 }).status;
+    if (s === 'aborted') unsure = true;
+    else if (s !== 'none') return null;
   }
-  return unsure ? null : 'No path goes through every open tile, between any two ends on the frame.';
+  if (unsure) return null;
+  return ga && gb
+    ? 'No path goes through every open tile between the board’s ends.'
+    : ga
+      ? 'No path goes through every open tile from the board’s end to any other end on the frame.'
+      : 'No path goes through every open tile, between any two ends on the frame.';
 }

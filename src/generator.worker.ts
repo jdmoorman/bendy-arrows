@@ -57,7 +57,7 @@ export interface BuildRequest {
 function build(d: BuildRequest): GeneratorMessage {
   // The editor checks `fixed` first ({ check }).
   const template = d.fixed ? decodePuzzle(d.fixed) : null;
-  const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined };
+  const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined, ends: template?.endpoints };
   const make = d.build === 'oneshot' ? buildOneShot : buildClassic;
   // Seeds until one rates the target (a build can end outside its band); the nearest so far
   // goes with each progress report, for the editor to take instead.

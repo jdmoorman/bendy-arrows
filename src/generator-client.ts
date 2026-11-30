@@ -102,12 +102,13 @@ export function simplifyInBackground(p: Puzzle, goal: SimplifyGoal, opts: LogicO
 }
 
 /**
- * Why no build can keep the walls and black tiles of `p`: no ends on the frame give a path
- * through every open tile (with the black tiles a build adds to even the colours). Null: some do.
+ * Why no build can keep the walls, black tiles and ends of `p`: no ends on the frame (its own,
+ * where it has them) give a path through every open tile (with the black tiles a build adds to
+ * even the colours). Null: some do.
  */
 export function checkBoardInBackground(p: Puzzle): { result: Promise<string | null>; cancel(): void } {
   return askWorker<string | null>(
-    { check: encodePuzzle({ ...p, endpoints: [], oneShot: false }) },
+    { check: encodePuzzle({ ...p, oneShot: false }) },
     (m) => (m.type === 'checked' ? m.problem : undefined),
     'Checking the board failed.',
   );

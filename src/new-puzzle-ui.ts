@@ -113,6 +113,9 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const save = () => ctx.storage.saveGeneratorOptions(o);
   // --- Built hint by hint ---
   const obstacles = ctx.current.walls.size + ctx.current.blocked.size;
+  const ends = ctx.current.endpoints.length;
+  // What a build keeps: the board's obstacles and ends.
+  const kept = [obstacles ? 'obstacles' : '', ends ? (ends === 1 ? 'end' : 'ends') : ''].filter(Boolean).join(' and ');
   const options = [
     el('p', 'field-label', 'Difficulty'),
     segmented('Difficulty', DIFFS, o.target, (v) => {
@@ -178,7 +181,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       h: ctx.current.h,
       target: o.target,
       place: o.place,
-      fixed: obstacles > 0 ? encodePuzzle({ ...ctx.current, endpoints: [], oneShot: false }) : undefined,
+      fixed: kept ? encodePuzzle({ ...ctx.current, oneShot: false }) : undefined,
       seed,
     };
     near = null;
@@ -211,7 +214,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   });
 
   body.append(
-    el('p', 'field-label', `Builds a ${ctx.current.w}×${ctx.current.h} ${ctx.current.oneShot ? 'one-shot' : 'classic puzzle'}${obstacles ? ` around the existing obstacles on the board` : ''}.`),
+    el('p', 'field-label', `Builds a ${ctx.current.w}×${ctx.current.h} ${ctx.current.oneShot ? 'one-shot' : 'classic puzzle'}${kept ? ` around the existing ${kept} on the board` : ''}.`),
     ...options,
     el('p', 'field-label', 'Seed (the same options and seed always give the same puzzle)'),
     seedRow,
@@ -220,7 +223,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   );
   // Refuse a board no ends give a path on: check it before Generate is offered.
   let check: { cancel(): void } | null = null;
-  if (obstacles > 0) {
+  if (kept) {
     genBtn.disabled = true;
     status.innerHTML = '<span class="spinner" aria-hidden="true"></span> Checking the board…';
     const c = checkBoardInBackground(ctx.current);
