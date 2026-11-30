@@ -2286,6 +2286,13 @@ img.icon {
     display: block;
   }
 }
-.near-link .link-btn:focus-visible + .near-preview {
+.near-link .link-btn:focus-visible + .near-preview,
+.near-link.held .near-preview {
   display: block;
+}
+/* Held down on a phone: no text selection or link menu. */
+.near-link .link-btn {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
 }

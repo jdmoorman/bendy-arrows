@@ -219,9 +219,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     genBtn.disabled = on;
     cancelBtn.classList.toggle('hidden', !on);
   };
-  const keepNear = () => {
-    if (!near) return;
-    const { near: n, aim } = near;
+  const keepNear = (n: Near, aim: string) => {
     run?.cancel();
     run = null;
     sheet.close();
@@ -261,20 +259,53 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     const counter = document.createTextNode('Generating…');
     const nearLine = el('span');
     status.append(counter, nearLine);
+    let pressing = false;
+    const drawNear = (d: Near) => {
+      const take = el('button', 'link-btn', `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed})`);
+      take.type = 'button';
+      take.title = 'Stop and use this puzzle';
+      // Hovering the link, focusing it from the keyboard, or holding it down shows the board.
+      const wrap = el('span', 'near-link');
+      wrap.append(take, nearPreview(decodePuzzle(d.code)));
+      let timer = 0;
+      let held = false;
+      take.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        pressing = true;
+        held = false;
+        timer = window.setTimeout(() => {
+          held = true;
+          wrap.classList.add('held');
+        }, 400);
+      });
+      const release = () => {
+        clearTimeout(timer);
+        wrap.classList.remove('held');
+        if (!pressing) return;
+        pressing = false;
+        // A nearer build that came in meanwhile.
+        if (near && near.near.seed !== d.seed) drawNear(near.near);
+      };
+      for (const t of ['pointerup', 'pointercancel', 'pointerleave'] as const) take.addEventListener(t, release);
+      take.addEventListener('contextmenu', (ev) => ev.preventDefault());
+      take.addEventListener('click', (ev) => {
+        // Let go after a long press: only a look, not a take.
+        if (held) {
+          held = false;
+          ev.preventDefault();
+          return;
+        }
+        keepNear(d, aim);
+      });
+      nearLine.replaceChildren(document.createElement('br'), `No ${aim} puzzle yet. Closest so far: `, wrap, '.');
+    };
     const thisRun = generateInBackground(request, (tried, n) => {
       if (run !== thisRun) return;
       counter.textContent = `Generating… (${tried} seed${tried === 1 ? '' : 's'} tried)`;
       if (n && n.seed !== near?.near.seed) {
         near = { near: n, aim };
-        const d = n;
-        const take = el('button', 'link-btn', `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed})`);
-        take.type = 'button';
-        take.title = 'Stop and use this puzzle';
-        take.addEventListener('click', keepNear);
-        // Hovering the link (or focusing it from the keyboard) shows the board.
-        const wrap = el('span', 'near-link');
-        wrap.append(take, nearPreview(decodePuzzle(d.code)));
-        nearLine.replaceChildren(document.createElement('br'), `No ${aim} puzzle yet. Closest so far: `, wrap, '.');
+        // Not while the link is held down: its board stays up until let go.
+        if (!pressing) drawNear(n);
       }
     });
     run = thisRun;
