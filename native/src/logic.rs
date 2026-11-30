@@ -1758,7 +1758,43 @@ fn stroke_breaks(p: &Puzzle, start: &LogicState, head: usize) -> Option<Break> {
     }
 }
 
+type TrialKey = (Vec<usize>, Vec<usize>, Vec<bool>, Option<usize>);
+
+thread_local! {
+    /// Trial's answers within one `find_stroke_hint` (one board), which asks the same
+    /// question in its first pass over all rules and again in its Trial stage.
+    static TRIAL_MEMO: std::cell::RefCell<Option<FxMap<TrialKey, Option<Ded>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Keeps Trial's answers while it lives (they hold for one board only).
+struct TrialMemo(Option<FxMap<TrialKey, Option<Ded>>>);
+
+impl TrialMemo {
+    fn start() -> Self {
+        TrialMemo(TRIAL_MEMO.with(|m| m.replace(Some(FxMap::default()))))
+    }
+}
+
+impl Drop for TrialMemo {
+    fn drop(&mut self) {
+        TRIAL_MEMO.with(|m| *m.borrow_mut() = self.0.take());
+    }
+}
+
 fn trial_deduction(p: &Puzzle, st: &LogicState, closed: &[bool], focus: Option<usize>) -> Option<Ded> {
+    if TRIAL_MEMO.with(|m| m.borrow().is_none()) {
+        return trial_deduction_uncached(p, st, closed, focus);
+    }
+    let key = (st.segs.sorted(), st.xs.sorted(), closed.to_vec(), focus);
+    if let Some(d) = TRIAL_MEMO.with(|m| m.borrow().as_ref().unwrap().get(&key).cloned()) {
+        return d;
+    }
+    let d = trial_deduction_uncached(p, st, closed, focus);
+    TRIAL_MEMO.with(|m| m.borrow_mut().as_mut().unwrap().insert(key, d.clone()));
+    d
+}
+
+fn trial_deduction_uncached(p: &Puzzle, st: &LogicState, closed: &[bool], focus: Option<usize>) -> Option<Ded> {
     let mut borders = open_borders(p, st, closed);
     if let Some(f) = focus {
         borders.retain(|&e| {
@@ -1986,6 +2022,7 @@ pub fn find_stroke_hint(p: &Puzzle, stroke: &OSet, head: usize, opts: &Opts, rul
     let opts = Opts { focus: Some(head), ..opts.clone() };
     let allowed = Rules::of(rules);
     let order: Vec<Rule> = STROKE_HINT_ORDER.iter().copied().filter(|&r| allowed.has(r)).collect();
+    let _memo = TrialMemo::start();
     let all = match analyse(p, &base, Rules::of(&order), &opts) {
         Analysis::Contra(c) => return Hint::Mistake(c),
         Analysis::Solved => return Hint::Solved,
