@@ -38,7 +38,7 @@ import type { EndFix } from './solver';
 import { suggestInBackground } from './suggest-client';
 import { removableInBackground, type Removable } from './generator-client';
 import type { GoalFailure, SimplifyGoal } from './generator';
-import { openNewPuzzleSheet, type NewPuzzleContext } from './new-puzzle-ui';
+import { openMagicSheet, openNewPuzzleSheet, type NewPuzzleContext } from './new-puzzle-ui';
 
 type Tool = 'tiles' | 'walls' | 'ends' | 'path';
 
@@ -73,7 +73,7 @@ export class EditorView {
    */
   marksStillFit = true;
   /**
-   * True once New puzzle or Generate has replaced the loaded puzzle: it is a
+   * True once New puzzle or Magic has replaced the loaded puzzle: it is a
    * different puzzle now, so saving must not offer to update the library entry
    * the loaded one came from.
    */
@@ -223,6 +223,7 @@ export class EditorView {
             <button class="btn" data-act="clear-obstacles" title="Clear obstacles: delete every wall and black tile">${ICONS.clear}<span>Clear</span></button>
             <button class="btn" data-act="fill" title="Fill obstacles: a black tile on every open tile no line reaches, and a wall on every other border no line crosses">${ICONS.paintBucket}<span>Fill</span></button>
             <button class="btn" data-act="simplify" aria-pressed="false" title="Simplify: colour the walls and black tiles that could each go on its own, the logic rules still solving the puzzle">${ICONS.eraser}<span>Simplify</span></button>
+            <button class="btn" data-act="magic" title="Magic: build a puzzle on this board, keeping its walls and black tiles">${ICONS.wand}<span>Magic</span></button>
           </div>
         </details>
         <details class="toolbar-section" open data-section="Solver">
@@ -335,8 +336,6 @@ export class EditorView {
     this.redoBtn.addEventListener('click', () => this.redo());
     const newPuzzle = (): NewPuzzleContext => ({
       storage: this.storage,
-      w: this.puzzle.w,
-      h: this.puzzle.h,
       current: this.puzzle,
       onBlank: (w, h) => {
         this.marksStillFit = false;
@@ -360,6 +359,7 @@ export class EditorView {
       },
     });
     q<HTMLButtonElement>('[data-act=new]').addEventListener('click', () => openNewPuzzleSheet(newPuzzle()));
+    q<HTMLButtonElement>('[data-act=magic]').addEventListener('click', () => openMagicSheet(newPuzzle()));
     q<HTMLButtonElement>('[data-act=save]').addEventListener('click', () => this.onSave?.());
     q<HTMLButtonElement>('[data-act=play]').addEventListener('click', () => this.onPlay?.());
 

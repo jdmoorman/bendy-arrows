@@ -81,7 +81,7 @@ let playing: Puzzle = createPuzzle(6, 6);
 let playingCode = encodePuzzle(playing);
 let libraryId: string | undefined;
 let puzzleName: string | undefined;
-/** Made with New puzzle or Generate and not saved yet: the title says "New puzzle" until it's saved. */
+/** Made with New puzzle or Magic and not saved yet: the title says "New puzzle" until it's saved. */
 let unnamed = false;
 /**
  * The pack level the puzzle was opened from (it stays through edits), when it isn't linked to
@@ -121,7 +121,7 @@ play.onProgress = (progress, solved) => {
   saveSession();
 };
 editor.changeListeners.push(() => {
-  // New puzzle or Generate: the title says so until it's saved.
+  // New puzzle or Magic: the title says so until it's saved.
   if (editor.replaced && !unnamed) {
     unnamed = true;
     updateHeader();
@@ -185,7 +185,7 @@ function setTab(t: Tab) {
     // Keep whatever progress still fits the edited puzzle; it is a new puzzle now.
     playing = clonePuzzle(editor.current);
     playingCode = encodePuzzle(playing);
-    // New puzzle or Generate replaced it: it no longer comes from a pack level.
+    // New puzzle or Magic replaced it: it no longer comes from a pack level.
     if (editor.replaced) fromLevel = undefined;
     const level = findLevel(playingCode);
     const saved = level ? undefined : storage.findByCode(playingCode);
@@ -286,7 +286,7 @@ function saveCurrent(fromEditor: boolean, toLibrary = false) {
     progress: editing ? undefined : play.progress,
     solved: editing ? undefined : play.isSolved,
     // An edited puzzle still came from this entry, so offer to update it (or save as new),
-    // unless New puzzle or Generate replaced it with a different one.
+    // unless New puzzle or Magic replaced it with a different one.
     currentId: editing && editor.replaced ? undefined : libraryId,
     // An edited (or unedited) pack level saves as a Library copy named after the level.
     suggestedName: fromLevel && !(editing && editor.replaced) ? levelName(fromLevel) : undefined,

@@ -9,16 +9,9 @@ import type { Puzzle } from './model';
 import type { Storage } from './storage';
 import { el, openSheet } from './ui';
 
-/** Sizes the generator offers (bigger boards take too long to make unique). */
-const GEN_MIN = 4;
-const GEN_MAX = 12;
-
 export interface NewPuzzleContext {
   storage: Storage;
-  /** Size of the puzzle being edited; the sheet starts at this size. */
-  w: number;
-  h: number;
-  /** The puzzle being edited: a build can keep its walls and black tiles. */
+  /** The puzzle being edited: the blank grid starts at its size, and Magic builds on it. */
   current: Puzzle;
   onBlank(w: number, h: number): void;
   /** `wanted`: the difficulties asked for. */
@@ -40,7 +33,7 @@ const PLACES: [Place, string][] = [
 ];
 
 /** The last-used options (the size comes from the sheet's size picker). */
-type Saved = { builder: Builder; target: Difficulty; place: Place; keepObstacles: boolean; blackNear: boolean };
+type Saved = { builder: Builder; target: Difficulty; place: Place; blackNear: boolean };
 
 function savedOptions(storage: Storage): Saved {
   const o = storage.loadGeneratorOptions() ?? {};
@@ -49,7 +42,6 @@ function savedOptions(storage: Storage): Saved {
     builder: oneOf(o.builder, BUILDERS, 'oneshot'),
     target: oneOf(o.target, DIFFS, 'easy'),
     place: oneOf(o.place, PLACES, 'black'),
-    keepObstacles: o.keepObstacles === true,
     blackNear: o.blackNear === true,
   };
 }
@@ -106,89 +98,47 @@ function sizePicker(w: number, h: number, min: number, max: number, onChange: (w
   return { el: label, set };
 }
 
-const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-
-function sizeRow(picker: { el: HTMLElement }): HTMLElement {
-  const row = el('div', 'sheet-row size-row');
-  row.append(el('span', 'field-label', 'Size'), picker.el);
-  return row;
-}
-
 type Sheet = { close(): void };
 
-/** The kind of new puzzle last picked (Blank or Generate), for the next time the sheet opens. */
-let lastKind: 'blank' | 'generate' = 'blank';
-
-/** The editor's New puzzle sheet: a blank grid of any size, or a generated puzzle. */
+/** The editor's New puzzle sheet: a blank grid of any size. */
 export function openNewPuzzleSheet(ctx: NewPuzzleContext): void {
   const body = el('div', 'sheet-stack new-puzzle');
   const sheet = openSheet('New puzzle', body);
-  const pane = el('div', 'sheet-stack');
-  let stop: (() => void) | null = null;
-  const show = (kind: 'blank' | 'generate') => {
-    stop?.();
-    stop = null;
-    lastKind = kind;
-    if (kind === 'blank') pane.replaceChildren(blankPane(ctx, sheet));
-    else {
-      const g = generatorPane(ctx, sheet);
-      stop = g.stop;
-      pane.replaceChildren(g.el);
-    }
-  };
-  sheet.dialog.addEventListener('close', () => stop?.());
-  body.append(
-    segmented<'blank' | 'generate'>(
-      'Kind',
-      [
-        ['blank', 'Blank'],
-        ['generate', 'Generate'],
-      ],
-      lastKind,
-      show,
-    ),
-    pane,
-  );
-  show(lastKind);
-}
-
-/** A blank grid of any size. */
-function blankPane(ctx: NewPuzzleContext, sheet: Sheet): HTMLElement {
-  const body = el('div', 'sheet-stack');
-  let size = { w: ctx.w, h: ctx.h };
-  const picker = sizePicker(size.w, size.h, 1, 30, (w, h) => (size = { w, h }));
+  const picker = sizePicker(ctx.current.w, ctx.current.h, 1, 30, (w, h) => (size = { w, h }));
+  let size = { w: ctx.current.w, h: ctx.current.h };
   const create = el('button', 'btn primary', `${ICONS.plus}<span>Create</span>`);
   create.addEventListener('click', () => {
     ctx.onBlank(size.w, size.h);
     sheet.close();
   });
-  body.append(sizeRow(picker), create);
-  return body;
+  const row = el('div', 'sheet-row size-row');
+  row.append(el('span', 'field-label', 'Size'), picker.el);
+  body.append(row, create);
+}
+
+/** The editor's Magic sheet: a puzzle built on the board being edited, keeping its walls and tiles. */
+export function openMagicSheet(ctx: NewPuzzleContext): void {
+  const body = el('div', 'sheet-stack new-puzzle');
+  const sheet = openSheet('Magic', body);
+  const g = generatorPane(ctx, sheet);
+  sheet.dialog.addEventListener('close', () => g.stop());
+  body.append(g.el);
 }
 
 /** A random puzzle with the chosen options; `stop` cancels a run under way. */
 function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; stop(): void } {
   const body = el('div', 'sheet-stack');
   let run: GeneratorRun | null = null;
-  let size = { w: clamp(ctx.w, GEN_MIN, GEN_MAX), h: clamp(ctx.h, GEN_MIN, GEN_MAX) };
-  const picker = sizePicker(size.w, size.h, GEN_MIN, GEN_MAX, (w, h) => (size = { w, h }));
 
-  // --- Generate ---
+  // --- Options ---
   const o = savedOptions(ctx.storage);
   const save = () => ctx.storage.saveGeneratorOptions(o);
   // --- Built hint by hint ---
   const obstacles = ctx.current.walls.size + ctx.current.blocked.size;
-  const sizeEl = sizeRow(picker);
-  const keepRow = switchRow('Keep this board’s walls & tiles', `Build around the ${obstacles} on the board now, at its size (${ctx.current.w}×${ctx.current.h})`, o.keepObstacles, (v) => {
-    o.keepObstacles = v;
-    save();
-    shown();
-  });
   const nearRow = switchRow('Tiles beside kept ones', 'Let new black tiles touch the kept walls and tiles (corners too)', o.blackNear, (v) => {
     o.blackNear = v;
     save();
   });
-  const keeping = () => o.keepObstacles && obstacles > 0;
   const options = [
     el('p', 'field-label', 'Difficulty'),
     segmented('Difficulty', DIFFS, o.target, (v) => {
@@ -200,15 +150,9 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       o.place = v;
       save();
     }),
-    keepRow,
     nearRow,
   ];
-
-  const shown = () => {
-    keepRow.classList.toggle('hidden', obstacles === 0);
-    nearRow.classList.toggle('hidden', !keeping());
-    sizeEl.classList.toggle('hidden', keeping());
-  };
+  nearRow.classList.toggle('hidden', obstacles === 0);
 
   const seedInput = el('input', 'text-input seed-input') as HTMLInputElement;
   seedInput.inputMode = 'numeric';
@@ -256,11 +200,11 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     const wanted = [o.target];
     const request = {
       build: o.builder,
-      w: size.w,
-      h: size.h,
+      w: ctx.current.w,
+      h: ctx.current.h,
       target: o.target,
       place: o.place,
-      fixed: keeping() ? encodePuzzle({ ...ctx.current, endpoints: [], oneShot: false }) : undefined,
+      fixed: obstacles > 0 ? encodePuzzle({ ...ctx.current, endpoints: [], oneShot: false }) : undefined,
       blackNear: o.blackNear,
       seed,
     };
@@ -298,14 +242,13 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       o.builder = v;
       save();
     }),
-    sizeEl,
+    el('p', 'field-label', `Builds a ${ctx.current.w}×${ctx.current.h} puzzle${obstacles ? ` around the ${obstacles} wall${obstacles === 1 ? ' or tile' : 's and tiles'} on the board, which stay` : ''}.`),
     ...options,
     el('p', 'field-label', 'Seed (the same options and seed always give the same puzzle)'),
     seedRow,
     status,
     genRow,
   );
-  shown();
   return {
     el: body,
     stop() {

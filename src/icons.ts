@@ -46,6 +46,7 @@ export const ICONS = {
   grid: icon('grid.svg'),
   eraser: icon('eraser.svg'),
   paintBucket: icon('paint-bucket.svg'),
+  wand: icon('wand.svg'),
   arrowUp: icon('arrow-up.svg'),
   arrowDown: icon('arrow-down.svg'),
   close: icon('close.svg'),

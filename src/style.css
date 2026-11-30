@@ -1321,7 +1321,7 @@ img.icon {
   padding: 0 8px;
 }
 
-/* Resize, the turns and the flips; Clear, Fill and Simplify: each row shared evenly. */
+/* Resize, the turns and the flips; Clear, Fill, Simplify and Magic: each row shared evenly. */
 .puzzle-row > .btn,
 .fill-row > .btn {
   min-width: 0;

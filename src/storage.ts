@@ -28,9 +28,9 @@ export interface Session {
   name?: string;
   /** Unsaved work in the editor, if it differs from the played puzzle. */
   editorCode?: string;
-  /** The unsaved editor puzzle was made with New puzzle or Generate (not edited from the played one). */
+  /** The unsaved editor puzzle was made with New puzzle or Magic (not edited from the played one). */
   editorReplaced?: boolean;
-  /** The current puzzle came from New puzzle or Generate and hasn't been saved: it's titled "New puzzle". */
+  /** The current puzzle came from New puzzle or Magic and hasn't been saved: it's titled "New puzzle". */
   unnamed?: boolean;
   tab?: 'play' | 'edit' | 'library' | 'packs';
 }
