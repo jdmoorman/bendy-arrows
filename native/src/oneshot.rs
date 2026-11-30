@@ -634,6 +634,13 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32, want_
                 }
             }
             rand.shuffle(&mut pairs);
+            // Nearest the head first (by the nearer tile; random among equals): a pair far from
+            // it seldom lets the stroke draw further.
+            let d = |c: Change| {
+                let x = c.cell(&p, head);
+                (x / p.w).abs_diff(head / p.w) + (x % p.w).abs_diff(head % p.w)
+            };
+            pairs.sort_by_key(|&(i, j)| d(singles[i]).min(d(singles[j])));
             let mut left = PAIR_TRIES;
             for &(i, j) in &pairs {
                 if left == 0 {
