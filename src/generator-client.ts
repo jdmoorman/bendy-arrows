@@ -45,6 +45,12 @@ export function generateInBackground(opts: BuildRequest, onProgress?: (tried: nu
   let next = opts.seed;
   let tried = 0;
   let near: Near | undefined;
+  // The nearest's walls and black tiles: of builds as near, the one with the fewest is taken.
+  let nearObstacles = 0;
+  const obstacles = (code: string) => {
+    const p = decodePuzzle(code);
+    return p.walls.size + p.blocked.size;
+  };
   let hit: Near | null = null;
   const pending = new Set<number>();
   const send = (w: Worker) => {
@@ -68,8 +74,13 @@ export function generateInBackground(opts: BuildRequest, onProgress?: (tried: nu
       if (!('none' in m)) {
         if (hits(opts, m)) {
           if (!hit || m.seed < hit.seed) hit = { code: m.code, difficulty: m.difficulty, points: m.points, seed: m.seed };
-        } else if (!near || off(m.points) < off(near.points) || (off(m.points) === off(near.points) && m.seed < near.seed)) {
-          near = { code: m.code, difficulty: m.difficulty, points: m.points, seed: m.seed };
+        } else {
+          const n = obstacles(m.code);
+          const by = near && (off(m.points) - off(near.points) || n - nearObstacles || m.seed - near.seed);
+          if (!near || by! < 0) {
+            near = { code: m.code, difficulty: m.difficulty, points: m.points, seed: m.seed };
+            nearObstacles = n;
+          }
         }
       }
       if (hit) {

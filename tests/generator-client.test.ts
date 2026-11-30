@@ -9,7 +9,7 @@ import { createPuzzle } from '../src/model';
  * points), replied after `delay(seed)` ms, so seeds can finish out of order.
  */
 type Outcome = 'none' | ['easy' | 'medium' | 'hard' | 'veryhard', number];
-function fakeWorkers(outcome: (seed: number) => Outcome, delay: (seed: number) => number) {
+function fakeWorkers(outcome: (seed: number) => Outcome, delay: (seed: number) => number, obstacles: (seed: number) => number = () => 0) {
   const started: number[] = [];
   class FakeWorker {
     onmessage: ((ev: { data: GeneratorMessage }) => void) | null = null;
@@ -22,6 +22,7 @@ function fakeWorkers(outcome: (seed: number) => Outcome, delay: (seed: number) =
         const o = outcome(d.seed);
         const p = createPuzzle(2, 2);
         p.blocked.add(d.seed % 4);
+        for (let i = 0; i < obstacles(d.seed); i++) p.walls.add(i);
         this.onmessage?.({
           data: o === 'none' ? { type: 'built', seed: d.seed, none: true } : { type: 'built', seed: d.seed, code: encodePuzzle(p), difficulty: o[0], points: o[1] },
         });
@@ -62,6 +63,18 @@ describe('generateInBackground', () => {
     expect(r.seed).toBe(20);
     // Medium at seed 18 rates 8 points, the nearest to hard (12 to 39) below seed 20.
     expect(nears.at(-1)).toBe(18);
+  });
+
+  it('of builds as near the target, takes the one with the fewest obstacles', async () => {
+    // Seeds 10 to 19 are all medium with 8 points; 13 has the fewest walls. Seed 20 hits.
+    fakeWorkers(
+      (s) => (s < 20 ? ['medium', 8] : ['hard', 15]),
+      () => 1,
+      (s) => (s === 13 ? 0 : 3),
+    );
+    const nears: (number | undefined)[] = [];
+    await generateInBackground(request, (_, n) => nears.push(n?.seed)).result;
+    expect(nears.at(-1)).toBe(13);
   });
 
   it('with a range, takes the lowest seed with points within it', async () => {
