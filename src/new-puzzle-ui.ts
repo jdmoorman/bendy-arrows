@@ -129,10 +129,8 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const o = savedOptions(ctx.storage);
   const save = () => ctx.storage.saveGeneratorOptions(o);
   // --- Built hint by hint ---
-  const obstacles = ctx.current.walls.size + ctx.current.blocked.size;
-  const ends = ctx.current.endpoints.length;
-  // What a build keeps: the board's obstacles and ends.
-  const kept = [obstacles ? 'obstacles' : '', ends ? (ends === 1 ? 'end' : 'ends') : ''].filter(Boolean).join(' and ');
+  // Whether the board has obstacles or ends for a build to keep.
+  const kept = ctx.current.walls.size + ctx.current.blocked.size + ctx.current.endpoints.length > 0;
   // The difficulties with their points, and a range of points to choose.
   const customSub = () => rangeText(o.range);
   const difficulty = segmented(
@@ -324,7 +322,6 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   });
 
   body.append(
-    el('p', 'field-label', `Builds a ${ctx.current.w}×${ctx.current.h} ${ctx.current.oneShot ? 'one-shot' : 'classic puzzle'}${kept ? ` around the existing ${kept} on the board` : ''}.`),
     ...options,
     el('p', 'field-label', 'Seed (the same options and seed always give the same puzzle)'),
     seedRow,
