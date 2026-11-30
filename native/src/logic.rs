@@ -1383,8 +1383,8 @@ pub fn analyse(p: &Puzzle, st: &LogicState, enabled: Rules, opts: &Opts) -> Anal
                     !st.segs.has(e) && (a == f || b == f)
                 })
             };
-            if !ds.iter().any(at_focus) && breaks(p, st).is_none() {
-                if let Some(d) = trial_deduction(p, st, &closed, Some(f)) {
+            if !ds.iter().any(at_focus) {
+                if let Some(d) = trial_unless_broken(p, st, &closed, f) {
                     ds.push(d);
                 }
             }
@@ -1761,8 +1761,9 @@ fn stroke_breaks(p: &Puzzle, start: &LogicState, head: usize) -> Option<Break> {
 type TrialKey = (Vec<usize>, Vec<usize>, Vec<bool>, Option<usize>);
 
 thread_local! {
-    /// Trial's answers within one `find_stroke_hint` (one board), which asks the same
-    /// question in its first pass over all rules and again in its Trial stage.
+    /// Trial's answers (None too when the lines already break) within one
+    /// `find_stroke_hint` (one board), which asks the same question in its first pass
+    /// over all rules and again in its Trial stage.
     static TRIAL_MEMO: std::cell::RefCell<Option<FxMap<TrialKey, Option<Ded>>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -1781,20 +1782,22 @@ impl Drop for TrialMemo {
     }
 }
 
-fn trial_deduction(p: &Puzzle, st: &LogicState, closed: &[bool], focus: Option<usize>) -> Option<Ded> {
+/// Trial at `focus`, or None when the lines already break without it.
+fn trial_unless_broken(p: &Puzzle, st: &LogicState, closed: &[bool], focus: usize) -> Option<Ded> {
+    let work = || if breaks(p, st).is_some() { None } else { trial_deduction(p, st, closed, Some(focus)) };
     if TRIAL_MEMO.with(|m| m.borrow().is_none()) {
-        return trial_deduction_uncached(p, st, closed, focus);
+        return work();
     }
-    let key = (st.segs.sorted(), st.xs.sorted(), closed.to_vec(), focus);
+    let key = (st.segs.sorted(), st.xs.sorted(), closed.to_vec(), Some(focus));
     if let Some(d) = TRIAL_MEMO.with(|m| m.borrow().as_ref().unwrap().get(&key).cloned()) {
         return d;
     }
-    let d = trial_deduction_uncached(p, st, closed, focus);
+    let d = work();
     TRIAL_MEMO.with(|m| m.borrow_mut().as_mut().unwrap().insert(key, d.clone()));
     d
 }
 
-fn trial_deduction_uncached(p: &Puzzle, st: &LogicState, closed: &[bool], focus: Option<usize>) -> Option<Ded> {
+fn trial_deduction(p: &Puzzle, st: &LogicState, closed: &[bool], focus: Option<usize>) -> Option<Ded> {
     let mut borders = open_borders(p, st, closed);
     if let Some(f) = focus {
         borders.retain(|&e| {
