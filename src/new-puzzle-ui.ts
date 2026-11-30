@@ -39,9 +39,6 @@ const PLACES: [Place, string][] = [
   ['both', 'Both'],
 ];
 
-/** Seeds a build tries, one after another, before giving up. */
-const BUILD_TRIES = 100;
-
 /** The last-used options (the size comes from the sheet's size picker). */
 type Saved = { builder: Builder; target: Difficulty; place: Place; keepObstacles: boolean; blackNear: boolean };
 
@@ -266,7 +263,6 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       fixed: keeping() ? encodePuzzle({ ...ctx.current, endpoints: [], oneShot: false }) : undefined,
       blackNear: o.blackNear,
       seed,
-      tries: BUILD_TRIES,
     };
     near = null;
     busy(true);
@@ -276,7 +272,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       if (run !== thisRun) return;
       if (n) near = { near: n, wanted };
       keepBtn.classList.toggle('hidden', !near);
-      status.innerHTML = `${spin} Generating… (try ${attempt} of ${BUILD_TRIES})`;
+      status.innerHTML = `${spin} Generating… (try ${attempt})`;
       if (near) {
         const d = near.near;
         status.append(document.createElement('br'), `No ${DIFFICULTY_NAMES[o.target].toLowerCase()} yet. Closest so far: ${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed}).`);

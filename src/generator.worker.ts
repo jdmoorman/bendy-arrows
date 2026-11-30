@@ -35,8 +35,8 @@ export type GeneratorRequest =
   | BuildRequest;
 
 /**
- * A puzzle built hint by hint (see build.ts), from `seed` on until a seed gives one (at most
- * `tries`): a one-shot or a classic, on an empty board or from `fixed` (a code), whose walls
+ * A puzzle built hint by hint (see build.ts), from `seed` on until a seed gives one of the
+ * target difficulty (or the worker is stopped): a one-shot or a classic, on an empty board or from `fixed` (a code), whose walls
  * and black tiles stay.
  */
 export interface BuildRequest {
@@ -49,7 +49,6 @@ export interface BuildRequest {
   /** Generated black tiles may go beside fixed obstacles. */
   blackNear?: boolean;
   seed: number;
-  tries: number;
 }
 
 function build(d: BuildRequest): GeneratorMessage {
@@ -60,11 +59,12 @@ function build(d: BuildRequest): GeneratorMessage {
   }
   const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined };
   const make = d.build === 'oneshot' ? buildOneShot : buildClassic;
-  // Seeds until one rates the target (a build can end outside its band); else the nearest.
+  // Seeds until one rates the target (a build can end outside its band); the nearest so far
+  // goes with each progress report, for the editor to take instead.
   const [lo, hi] = band(d.target);
   const off = (points: number) => (points < lo ? lo - points : Math.max(0, points - hi));
-  let near: { r: BuildResult; seed: number; tries: number } | null = null;
-  for (let i = 0; i < d.tries; i++) {
+  let near: { r: BuildResult; seed: number } | null = null;
+  for (let i = 0; ; i++) {
     if (i > 0) {
       const n = near && { code: encodePuzzle(near.r.puzzle), difficulty: near.r.difficulty, points: near.r.points, seed: near.seed };
       ctx.postMessage({ type: 'progress', attempt: i + 1, ...(n ? { near: n } : {}) } satisfies GeneratorMessage);
@@ -72,10 +72,8 @@ function build(d: BuildRequest): GeneratorMessage {
     const r = make(o, d.seed + i);
     if (!r) continue;
     if (r.difficulty === d.target) return { type: 'done', code: encodePuzzle(r.puzzle), difficulty: r.difficulty, attempts: i + 1, seed: d.seed + i };
-    if (!near || off(r.points) < off(near.r.points)) near = { r, seed: d.seed + i, tries: i + 1 };
+    if (!near || off(r.points) < off(near.r.points)) near = { r, seed: d.seed + i };
   }
-  if (near) return { type: 'done', code: encodePuzzle(near.r.puzzle), difficulty: near.r.difficulty, attempts: d.tries, seed: near.seed };
-  return { type: 'error', message: `No puzzle in ${d.tries} tries. Try other options or a smaller board.` };
 }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
