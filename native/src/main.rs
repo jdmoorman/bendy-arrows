@@ -70,6 +70,7 @@ fn usage() -> ! {
                        per line drawn, or points gained per line gained (default total)
       --move-budget N  wall moves tried in a tuning round when no single wall helps (default 300)
       --count, --seed, --out as gen
+  show [codes…]        draw puzzles as text: ### black tiles, | and --- walls, v ^ < > the ends
   steps [codes…]       a one-shot's points along the stroke: each hint costing points,
                        as [tiles drawn before it, rule, points]
   pick [files…]        pick a pack from finds (codes, one per line, or on stdin)
@@ -396,6 +397,51 @@ fn cmd_oneshot(a: &Args) {
     }, |line| sink.line(line));
 }
 
+fn cmd_show(a: &Args) {
+    use model::Side;
+    for code in &a.rest {
+        let p = codec::decode(code).unwrap_or_else(|e| panic!("{code}: {e}"));
+        let ends: Vec<(usize, Side)> = p.endpoints.iter().map(|&e| (p.port_cell(e), p.port_side(e).0)).collect();
+        let end = |c: usize, side: Side| ends.iter().any(|&(x, s)| x == c && s == side);
+        let mut out = String::new();
+        for r in 0..=p.h {
+            // The line above row r (or below the last row).
+            out.push('+');
+            for c in 0..p.w {
+                let seg = if r == 0 {
+                    if end(c, Side::Top) { " v " } else { "---" }
+                } else if r == p.h {
+                    if end((r - 1) * p.w + c, Side::Bottom) { " ^ " } else { "---" }
+                } else if p.walls.has(p.edge_between((r - 1) * p.w + c, r * p.w + c).unwrap()) {
+                    "---"
+                } else {
+                    "   "
+                };
+                out.push_str(seg);
+                out.push('+');
+            }
+            out.push('\n');
+            if r == p.h {
+                break;
+            }
+            for c in 0..p.w {
+                let t = r * p.w + c;
+                out.push(if c == 0 {
+                    if end(t, Side::Left) { '>' } else { '|' }
+                } else if p.walls.has(p.edge_between(t - 1, t).unwrap()) {
+                    '|'
+                } else {
+                    ' '
+                });
+                out.push_str(if p.blocked.has(t) { "###" } else { "   " });
+            }
+            out.push(if end(r * p.w + p.w - 1, Side::Right) { '<' } else { '|' });
+            out.push('\n');
+        }
+        println!("{code}\n{out}");
+    }
+}
+
 fn cmd_classic(a: &Args) {
     use classic::*;
     let (w, h) = a.size((7, 7));
@@ -505,6 +551,7 @@ fn main() {
         "tile-strokes" => cmd_tile_strokes(&a),
         "oneshot" => cmd_oneshot(&a),
         "classic" => cmd_classic(&a),
+        "show" => cmd_show(&a),
         "steps" => cmd_steps(&a),
         "pick" => cmd_pick(&a),
         _ => usage(),
