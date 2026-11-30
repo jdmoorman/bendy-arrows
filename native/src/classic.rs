@@ -7,7 +7,7 @@
 use crate::difficulty::{difficulty_of, hint_run, Difficulty, HintCount};
 use crate::generator::{port_for, Rng};
 use crate::logic::{LogicState, Opts};
-use crate::model::{is_symmetric, OSet, Puzzle};
+use crate::model::{OSet, Puzzle};
 use crate::oneshot::{alive, band, black_ok, even_colours, light_ends, ports_at, Fixed, Place};
 
 #[derive(Clone, Debug)]
@@ -258,10 +258,6 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
     why(seed, &format!("built {} ends {:?}", crate::codec::encode(&p, 0), p.endpoints));
     if o.max && matches!(o.place, Place::Walls | Place::Both) {
         (p, hc) = tune(p, hc, st, (lo, hi), &keep, o.move_budget, &mut rand, seed);
-    }
-    if is_symmetric(&p) {
-        why(seed, "symmetric");
-        return None;
     }
     Some(ClassicResult { points: hc.points, tier: difficulty_of(&hc), puzzle: p })
 }

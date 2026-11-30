@@ -7,7 +7,7 @@
  * board, so it has one solution.
  */
 import { difficultyOf, difficultyPoints, hintRun, type Difficulty, type HintCount } from './difficulty';
-import { isSymmetric, portFor, seededRandom } from './generator';
+import { portFor, seededRandom } from './generator';
 import { strokeFrom, type LogicState } from './logic';
 import {
   cellCount,
@@ -382,7 +382,7 @@ function whole(o: BuildOptions, rand: Rng, p: Puzzle, total: number): BuildResul
     at = { st: b.st, points: b.points, tiles: b.tiles };
   }
   const hc = difficultyPoints(p);
-  if (hc.stuck || at.tiles.length !== n - p.blocked.size || isSymmetric(p)) {
+  if (hc.stuck || at.tiles.length !== n - p.blocked.size) {
     return null;
   }
   return { puzzle: p, points: hc.points, difficulty: difficultyOf(hc) };
@@ -504,7 +504,6 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
   }
   if (hc.stuck) return null;
   if (max) ({ p, hc } = tune(p, hc, st, [lo, hi], keep, 300, rand));
-  if (isSymmetric(p)) return null;
   return { puzzle: p, points: hc.points, difficulty: difficultyOf(hc) };
 }
 

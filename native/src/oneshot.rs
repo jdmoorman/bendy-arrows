@@ -7,7 +7,7 @@ use crate::classic::tune;
 use crate::difficulty::{difficulty_of, difficulty_points, hint_points, hint_run, Difficulty};
 use crate::generator::{port_for, Rng};
 use crate::logic::{find_stroke_hint, stroke_from, Hint, LogicState, Opts, Rule, STROKE_HINT_ORDER};
-use crate::model::{is_symmetric, OSet, Puzzle, Side};
+use crate::model::{OSet, Puzzle, Side};
 use crate::solver::{solve, SolveOpts, Status};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -576,8 +576,8 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
         let keep = o.fixed.as_ref().map_or_else(OSet::new, |f| f.walls.clone());
         (p, hc) = tune(p, h0, st0, (lo, hi), &keep, o.move_budget, &mut rand, seed);
     }
-    if hc.stuck || is_symmetric(&p) {
-        why(seed, &format!("rated {} stuck {} (built {}) symmetric {}", hc.points, hc.stuck, at.points, is_symmetric(&p)));
+    if hc.stuck {
+        why(seed, &format!("rated {} stuck (built {})", hc.points, at.points));
         return None;
     }
     Some(OneResult { points: hc.points, built: at.points, tier: difficulty_of(&hc), puzzle: p })
