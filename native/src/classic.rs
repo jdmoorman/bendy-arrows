@@ -1,0 +1,200 @@
+//! Classic puzzles built up hint by hint, as `oneshot` builds one-shots (no hidden path): both
+//! ends go on the frame of an empty board, the hints run from the start until they stop, and a
+//! clue (a black tile or a wall) goes on where it lets them draw further, picked from those whose
+//! points come nearest the target's share for the lines drawn by then. Done when the hints solve
+//! the board, so it has one solution.
+
+use crate::difficulty::{difficulty_of, hint_run, Difficulty, HintCount};
+use crate::generator::{port_for, Rng};
+use crate::logic::{LogicState, Opts};
+use crate::model::{is_symmetric, Puzzle};
+use crate::oneshot::{alive, band, black_ok, ports_at, Place};
+
+#[derive(Clone, Debug)]
+pub struct ClassicOpts {
+    pub w: usize,
+    pub h: usize,
+    pub target: Difficulty,
+    pub place: Place,
+    /// Aim for the top of the difficulty's points (else a random total within them).
+    pub aim_top: bool,
+    /// What the target is scaled by at the start (easing to 1 by the end).
+    pub overshoot: f64,
+    /// Pairs tried each step until this many let the hints draw further.
+    pub pair_budget: usize,
+}
+
+pub struct ClassicResult {
+    pub puzzle: Puzzle,
+    pub points: u32,
+    pub tier: Difficulty,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    Black(usize),
+    Wall(usize),
+}
+
+impl Change {
+    fn apply(self, p: &mut Puzzle) {
+        match self {
+            Change::Black(c) => {
+                p.blocked.insert(c);
+            }
+            Change::Wall(e) => {
+                p.walls.insert(e);
+            }
+        }
+    }
+}
+
+fn why(seed: u64, s: &str) {
+    if std::env::var_os("CLASSIC_DEBUG").is_some() {
+        eprintln!("{seed}: {s}");
+    }
+}
+
+/// The hints from the start until they stop.
+fn run(p: &Puzzle) -> (HintCount, LogicState) {
+    hint_run(p, None, &Opts::default())
+}
+
+pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
+    let mut rand = Rng::new(seed);
+    let mut p = Puzzle::new(o.w, o.h);
+    let n = p.n();
+    let (lo, hi) = band(o.target);
+    let total = if o.aim_top { hi } else { lo + rand.below((hi - lo + 1) as usize) as u32 };
+    // The ends: two tiles on the frame, on a board that still has a path between them.
+    let frame: Vec<usize> = (0..n).filter(|&c| !ports_at(&p, c).is_empty()).collect();
+    let a = rand.pick(&frame);
+    let others: Vec<usize> = frame.iter().copied().filter(|&c| c != a).collect();
+    let b = rand.pick(&others);
+    p.endpoints = vec![port_for(&p, a, &mut rand), port_for(&p, b, &mut rand)];
+    if !alive(&p, &LogicState::default()) {
+        why(seed, "no path between the ends");
+        return None;
+    }
+    let ends = p.endpoint_cells();
+    let (mut hc, mut st) = run(&p);
+    for _ in 0..2 * p.edge_count() {
+        if !hc.stuck {
+            break;
+        }
+        // Tiles with both their lines drawn (the ends: their one).
+        let mut deg = vec![0usize; n];
+        for e in st.segs.iter() {
+            let (x, y) = p.edge_cells(e);
+            deg[x] += 1;
+            deg[y] += 1;
+        }
+        let done: Vec<bool> = (0..n).map(|c| deg[c] >= if ends.contains(&c) { 1 } else { 2 }).collect();
+        let mut singles: Vec<Change> = vec![];
+        if matches!(o.place, Place::Black | Place::Both) {
+            singles.extend((0..n).filter(|&c| !p.blocked.has(c) && deg[c] == 0 && !ends.contains(&c)).map(Change::Black));
+        }
+        if matches!(o.place, Place::Walls | Place::Both) {
+            singles.extend((0..p.edge_count()).filter(|&e| p.usable(e) && !st.segs.has(e) && !st.xs.has(e)).map(Change::Wall));
+        }
+        rand.shuffle(&mut singles);
+        // Colour balance: a path through every open tile alternates checkerboard colours, so
+        // (light open tiles - dark ones) must come to [one end light] + [other end light] - 1.
+        let light = |c: usize| (c / p.w + c % p.w) % 2 == 0;
+        let tilt = |c: usize| if light(c) { 1 } else { -1 };
+        let balance: i32 = (0..n).filter(|&c| !p.blocked.has(c)).map(tilt).sum();
+        let need = ends.iter().filter(|&&c| light(c)).count() as i32 - 1;
+        let balanced = |changes: &[Change]| {
+            let d: i32 = changes.iter().map(|&c| if let Change::Black(x) = c { -tilt(x) } else { 0 }).sum();
+            balance + d == need
+        };
+        // The board after changes, rated until the hints stop, and how far its points are off
+        // the target's share; None if the hints draw no further.
+        let try_changes = |changes: &[Change]| -> Option<(Puzzle, HintCount, LogicState, f64)> {
+            let mut q = p.clone();
+            for &c in changes {
+                match c {
+                    Change::Black(x) if q.blocked.has(x) || !black_ok(&q, x, &done, &ends) => return None,
+                    Change::Wall(e) if !q.usable(e) => return None,
+                    _ => {}
+                }
+                c.apply(&mut q);
+            }
+            if !alive(&q, &st) {
+                return None;
+            }
+            let (q_hc, q_st) = run(&q);
+            if q_hc.stuck && q_st.segs.len() <= st.segs.len() {
+                return None;
+            }
+            // The target scaled by `overshoot` at the start, easing down to the target itself
+            // by the end, then taken in proportion to the lines drawn.
+            let full = q.n() - q.blocked.len() - 1;
+            let f = if q_hc.stuck { q_st.segs.len() as f64 / full as f64 } else { 1.0 };
+            let share = total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f;
+            let off = (q_hc.points as f64 - share).abs();
+            Some((q, q_hc, q_st, off))
+        };
+        let mut best: Option<(Puzzle, HintCount, LogicState, f64)> = None;
+        let consider = |cand: Option<(Puzzle, HintCount, LogicState, f64)>, best: &mut Option<(Puzzle, HintCount, LogicState, f64)>| -> bool {
+            let Some(cand) = cand else { return false };
+            let near = cand.3 <= 0.5;
+            if best.as_ref().map_or(true, |b| cand.3 < b.3) {
+                *best = Some(cand);
+            }
+            near
+        };
+        let mut hit = false;
+        for &s in singles.iter().filter(|&&s| balanced(&[s])) {
+            if consider(try_changes(&[s]), &mut best) {
+                hit = true;
+                break;
+            }
+        }
+        // Pairs: a black tile only goes on with another (or a wall) to keep the colours
+        // balanced, so those compete with the single clues; any pair when no single one draws
+        // further.
+        if !hit && singles.len() >= 2 {
+            let any = best.is_none();
+            let mut pairs: Vec<(usize, usize)> = vec![];
+            for i in 0..singles.len() {
+                for j in i + 1..singles.len() {
+                    let black = matches!(singles[i], Change::Black(_)) || matches!(singles[j], Change::Black(_));
+                    if (any || black) && balanced(&[singles[i], singles[j]]) {
+                        pairs.push((i, j));
+                    }
+                }
+            }
+            rand.shuffle(&mut pairs);
+            let mut left = o.pair_budget;
+            for &(i, j) in &pairs {
+                if left == 0 {
+                    break;
+                }
+                let cand = try_changes(&[singles[i], singles[j]]);
+                if cand.is_some() {
+                    left -= 1;
+                }
+                if consider(cand, &mut best) {
+                    break;
+                }
+            }
+        }
+        let Some((q, q_hc, q_st, _)) = best else {
+            why(seed, &format!("no placement at {} lines, {} points", st.segs.len(), hc.points));
+            return None;
+        };
+        p = q;
+        hc = q_hc;
+        st = q_st;
+    }
+    if hc.stuck {
+        why(seed, "ran out of steps");
+        return None;
+    }
+    if is_symmetric(&p) {
+        why(seed, "symmetric");
+        return None;
+    }
+    Some(ClassicResult { points: hc.points, tier: difficulty_of(&hc), puzzle: p })
+}

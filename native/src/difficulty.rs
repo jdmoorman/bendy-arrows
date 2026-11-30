@@ -67,6 +67,11 @@ pub fn hint_points(d: &Ded) -> u32 {
 }
 
 pub fn difficulty_points(p: &Puzzle, rules: Option<&[Rule]>, opts: &Opts) -> HintCount {
+    hint_run(p, rules, opts).0
+}
+
+/// `difficulty_points`, with the lines and X marks the hints got to.
+pub fn hint_run(p: &Puzzle, rules: Option<&[Rule]>, opts: &Opts) -> (HintCount, LogicState) {
     let one = p.is_one_shot();
     let order: Vec<Rule> = match rules {
         Some(r) => r.to_vec(),
@@ -108,12 +113,12 @@ pub fn difficulty_points(p: &Puzzle, rules: Option<&[Rule]>, opts: &Opts) -> Hin
             h = x;
         }
         match h {
-            Hint::Solved => return HintCount { points, stuck: false, lines: st.segs.len() },
+            Hint::Solved => return (HintCount { points, stuck: false, lines: st.segs.len() }, st),
             Hint::Deduction(d) => points += hint_points(&d),
-            _ => return HintCount { points, stuck: true, lines: st.segs.len() },
+            _ => return (HintCount { points, stuck: true, lines: st.segs.len() }, st),
         }
     }
-    HintCount { points, stuck: true, lines: st.segs.len() }
+    (HintCount { points, stuck: true, lines: st.segs.len() }, st)
 }
 
 pub fn rate_difficulty(p: &Puzzle) -> Difficulty {

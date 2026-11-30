@@ -58,7 +58,7 @@ pub struct OneResult {
 }
 
 /// A difficulty's points: the fewest and the most.
-fn band(d: Difficulty) -> (u32, u32) {
+pub(crate) fn band(d: Difficulty) -> (u32, u32) {
     match d {
         Difficulty::Easy => (0, 1),
         Difficulty::Medium => (2, 11),
@@ -164,7 +164,7 @@ fn replay(p: &Puzzle, tiles: &[usize]) -> Option<Progress> {
 
 /// Whether the board still has a full stroke through the lines drawn (and not across an X).
 /// A search that gives up counts as yes.
-fn alive(p: &Puzzle, st: &LogicState) -> bool {
+pub(crate) fn alive(p: &Puzzle, st: &LogicState) -> bool {
     let mut q = p.clone();
     for e in st.xs.iter() {
         q.walls.insert(e);
@@ -175,7 +175,7 @@ fn alive(p: &Puzzle, st: &LogicState) -> bool {
 
 /// Whether blacking out `c` leaves every other open tile not yet drawn through two ways on
 /// (the ends may have one), and the open tiles in one piece.
-fn black_ok(p: &Puzzle, c: usize, drawn: &[bool], ends: &[usize]) -> bool {
+pub(crate) fn black_ok(p: &Puzzle, c: usize, drawn: &[bool], ends: &[usize]) -> bool {
     for m in p.neighbors(c).iter() {
         if p.blocked.has(m) || drawn[m] || ends.contains(&m) {
             continue;
@@ -203,7 +203,7 @@ fn black_ok(p: &Puzzle, c: usize, drawn: &[bool], ends: &[usize]) -> bool {
 }
 
 /// Ports on the frame beside tile `c`.
-fn ports_at(p: &Puzzle, c: usize) -> Vec<usize> {
+pub(crate) fn ports_at(p: &Puzzle, c: usize) -> Vec<usize> {
     let (r, col) = p.rc(c);
     let mut out = vec![];
     if r == 0 {

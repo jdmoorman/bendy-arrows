@@ -1,5 +1,6 @@
 //! `ba`: native solver, rater and generators for Bendy Arrows.
 
+mod classic;
 mod codec;
 mod difficulty;
 mod generator;
@@ -54,6 +55,14 @@ fn usage() -> ! {
       --pair-budget N  pairs tried each step until N let the stroke draw further (default 25)
       --cap            turn down placements taking the points past the band (only the finished
                        board must be in it otherwise)
+      --count, --seed, --out as gen
+  classic              classic puzzles built up hint by hint from an empty board (no hidden path)
+      --size WxH       (default 7x7)
+      --difficulty easy|medium|hard|veryhard  (default easy)
+      --place black|walls|both  (default both)
+      --aim top|random as oneshot
+      --overshoot X    as oneshot (default 1)
+      --pair-budget N  pairs tried when no single clue draws further (default 25)
       --count, --seed, --out as gen
   steps [codes…]       a one-shot's points along the stroke: each hint costing points,
                        as [tiles drawn before it, rule, points]
@@ -381,6 +390,29 @@ fn cmd_oneshot(a: &Args) {
     }, |line| sink.line(line));
 }
 
+fn cmd_classic(a: &Args) {
+    use classic::*;
+    let (w, h) = a.size((7, 7));
+    let target = difficulty::Difficulty::parse(a.get("difficulty").unwrap_or("easy")).unwrap_or_else(|| usage());
+    let place = match a.get("place").unwrap_or("both") {
+        "black" => oneshot::Place::Black,
+        "walls" => oneshot::Place::Walls,
+        "both" => oneshot::Place::Both,
+        _ => usage(),
+    };
+    let aim_top = a.get("aim").map_or(target >= difficulty::Difficulty::Hard, |s| s == "top");
+    let o = ClassicOpts { w, h, target, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())) };
+    let sink = Sink::new(a.get("out"));
+    pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
+        let r = classic(&o, seed)?;
+        let q = model::tall(&r.puzzle);
+        Some(format!(
+            "{{\"seed\":{},\"code\":\"{}\",\"size\":\"{}x{}\",\"difficulty\":\"{}\",\"target\":\"{}\",\"points\":{},\"black\":{},\"walls\":{}}}",
+            seed, codec::encode(&q, r.tier.level()), q.w, q.h, r.tier.name(), target.name(), r.points, q.blocked.len(), q.walls.len()
+        ))
+    }, |line| sink.line(line));
+}
+
 /// One-shots' points along the stroke, as JSON lines: each hint costing points, as
 /// [tiles drawn before it, rule, points].
 fn cmd_steps(a: &Args) {
@@ -462,6 +494,7 @@ fn main() {
         "strokes" => cmd_strokes(&a),
         "tile-strokes" => cmd_tile_strokes(&a),
         "oneshot" => cmd_oneshot(&a),
+        "classic" => cmd_classic(&a),
         "steps" => cmd_steps(&a),
         "pick" => cmd_pick(&a),
         _ => usage(),
