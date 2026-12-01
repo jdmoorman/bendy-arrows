@@ -652,8 +652,13 @@ export class EditorView {
       const pts = `${s.points} point${s.points === 1 ? '' : 's'}`;
       // The other moves as easy (the step's own among them).
       const alt = options.length - 1;
-      head.textContent = s.options ? `Step ${i + 1}: ${s.label}. ${alt ? `${alt} alternative${alt === 1 ? '' : 's'}` : 'No alternatives'}` : `Step ${i + 1}: ${s.label}, ${pts}`;
+      head.textContent = s.options ? `Step ${i + 1}: ${s.label}` : `Step ${i + 1}: ${s.label}, ${pts}`;
       tip.append(head);
+      if (s.options) {
+        const alts = document.createElement('div');
+        alts.textContent = alt ? `${alt} alternative${alt === 1 ? '' : 's'}` : 'No alternatives';
+        tip.append(alts);
+      }
       if (s.options) {
         const list = document.createElement('ul');
         for (const o of options) {
