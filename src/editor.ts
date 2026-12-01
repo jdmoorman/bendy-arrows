@@ -650,7 +650,9 @@ export class EditorView {
       tip.className = 'hist-tip';
       const head = document.createElement('strong');
       const pts = `${s.points} point${s.points === 1 ? '' : 's'}`;
-      head.textContent = s.options ? `Step ${i + 1}: ${s.label}. ${optionsText(s.options)}` : `Step ${i + 1}: ${s.label}, ${pts}`;
+      // The other moves as easy (the step's own among them).
+      const alt = options.length - 1;
+      head.textContent = s.options ? `Step ${i + 1}: ${s.label}. ${alt ? `${alt} alternative${alt === 1 ? '' : 's'}` : 'No alternatives'}` : `Step ${i + 1}: ${s.label}, ${pts}`;
       tip.append(head);
       if (s.options) {
         const list = document.createElement('ul');
