@@ -2,7 +2,7 @@ import type { Place } from './build';
 import type { Difficulty } from './difficulty';
 import type { Criterion } from './magic';
 
-/** What a build asks for: as build.ts's builders with their defaults. */
+/** What a build asks for: as `ba oneshot` and `ba classic` with their defaults. */
 export interface WasmBuild {
   build: 'oneshot' | 'classic';
   w: number;
@@ -31,8 +31,8 @@ interface Exports {
 
 /**
  * The native builders (native/src/wasm.rs, built into src/wasm/builder.wasm by
- * `npm run build:wasm`): the same puzzles as build.ts for the same options and seed, many
- * times faster.
+ * `npm run build:wasm`): the same puzzles as the `ba` command line for the same options and
+ * seed.
  */
 export async function wasmBuilder(source: BufferSource | Promise<Response>): Promise<WasmBuilder> {
   const { instance } = source instanceof Promise ? await fromResponse(await source) : await WebAssembly.instantiate(source);

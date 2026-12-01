@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { buildClassic, buildOneShot, fixedOf, type Place } from './build';
+import type { Place } from './build';
 import { wasmBuilder, type WasmBuilder } from './builder-wasm';
 import { boardProblem, criterionScore, hits, type Criterion } from './magic';
 import { decodePuzzle, encodePuzzle } from './codec';
@@ -41,7 +41,7 @@ export type GeneratorRequest =
   | BuildRequest;
 
 /**
- * A puzzle built hint by hint (see build.ts) from one seed, or none if the seed makes none: a
+ * A puzzle built hint by hint (native/src/oneshot.rs, classic.rs) from one seed, or none if the seed makes none: a
  * one-shot or a classic, on an empty board or from `fixed` (a code), whose walls, black tiles and
  * ends stay. (generator-client.ts tries seeds on several workers at once.)
  */
@@ -54,8 +54,6 @@ export interface BuildRequest {
   range?: [number, number];
   place: Place;
   fixed?: string;
-  /** Generated black tiles may go beside fixed obstacles. */
-  blackNear?: boolean;
   /**
    * Make the most of this as the builds go (each step's placement), and score builds that hit
    * the aim by it, to keep the best (generator-client.ts).
@@ -64,29 +62,15 @@ export interface BuildRequest {
   seed: number;
 }
 
-/** The native builders, loaded on the first build; null if they can't be (build.ts's then). */
-let native: Promise<WasmBuilder | null> | null = null;
-const loadNative = () =>
-  (native ??= wasmBuilder(fetch(new URL('./wasm/builder.wasm', import.meta.url))).catch((err: unknown) => {
-    console.warn('Magic: the native builders failed to load; using the slower TS ones.', err);
-    return null;
-  }));
+/** The builders (native/src, as src/wasm/builder.wasm), loaded on the first build. */
+let native: Promise<WasmBuilder> | null = null;
+const loadNative = () => (native ??= wasmBuilder(fetch(new URL('./wasm/builder.wasm', import.meta.url))));
 
 async function build(d: BuildRequest): Promise<GeneratorMessage> {
-  const r = await buildOne(d);
+  const r = (await loadNative())({ ...d, prefer: d.maximize });
   if (!r) return { type: 'built', seed: d.seed, none: true };
   const score = d.maximize && hits(d, r) ? criterionScore(decodePuzzle(r.code), d.maximize) : undefined;
   return { type: 'built', seed: d.seed, ...r, ...(score === undefined ? {} : { score }) };
-}
-
-async function buildOne(d: BuildRequest): Promise<{ code: string; difficulty: Difficulty; points: number } | null> {
-  const wasm = d.blackNear ? null : await loadNative();
-  if (wasm) return wasm({ ...d, prefer: d.maximize });
-  // The editor checks `fixed` first ({ check }).
-  const template = d.fixed ? decodePuzzle(d.fixed) : null;
-  const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, range: d.range, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined, ends: template?.endpoints, prefer: d.maximize };
-  const r = (d.build === 'oneshot' ? buildOneShot : buildClassic)(o, d.seed);
-  return r && { code: encodePuzzle(r.puzzle), difficulty: r.difficulty, points: r.points };
 }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;

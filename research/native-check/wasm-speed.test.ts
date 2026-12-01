@@ -1,5 +1,5 @@
-// Time per seed of the wasm builders (src/wasm/builder.wasm), to set beside speed.sh (native)
-// and speed.test.ts (TS). Usage: npm run research -- wasm-speed
+// Time per seed of the wasm builders (src/wasm/builder.wasm), to set beside speed.sh (native).
+// Usage: npm run research -- wasm-speed
 import { readFileSync } from 'node:fs';
 import { it } from 'vitest';
 import { wasmBuilder } from '../../src/builder-wasm';
