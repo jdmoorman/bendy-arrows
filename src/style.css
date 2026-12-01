@@ -2262,7 +2262,7 @@ img.icon {
   }
 }
 
-/* Magic's closest-so-far link: the board over it while hovered or focused. */
+/* Magic's Accept: the board over it while hovered, focused or held down. */
 .near-link {
   position: relative;
 }
@@ -2270,7 +2270,7 @@ img.icon {
   display: none;
   position: absolute;
   bottom: calc(100% + 6px);
-  left: 0;
+  right: 0;
   z-index: 10;
   width: 180px;
   padding: 6px;
@@ -2291,12 +2291,15 @@ img.icon {
     display: block;
   }
 }
-.near-link .link-btn:focus-visible + .near-preview,
+.near-link > button:focus-visible + .near-preview,
 .near-link.held .near-preview {
   display: block;
 }
-/* Held down on a phone: no text selection or link menu. */
-.near-link .link-btn {
+.accept-wrap > .btn {
+  width: 100%;
+}
+/* Held down on a phone: no text selection or button menu. */
+.near-link > button {
   -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;

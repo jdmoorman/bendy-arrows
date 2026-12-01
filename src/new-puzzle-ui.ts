@@ -226,13 +226,64 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const genBtn = el('button', 'btn primary', `${ICONS.step}<span>Generate</span>`);
 
   const stopBtn = el('button', 'btn hidden', '<span>Stop</span>');
+  // Takes the build the status names (the best, else the nearest). Hovering it, focusing it
+  // from the keyboard, or holding it down shows the board.
+  const acceptBtn = el('button', 'btn primary', '<span>Accept</span>') as HTMLButtonElement;
+  acceptBtn.type = 'button';
+  const acceptWrap = el('div', 'near-link accept-wrap hidden');
+  acceptWrap.append(acceptBtn);
   const genRow = el('div', 'sheet-row');
-  genRow.append(stopBtn, genBtn);
+  genRow.append(stopBtn, genBtn, acceptWrap);
 
   const busy = (on: boolean) => {
-    genBtn.disabled = on;
+    genBtn.classList.toggle('hidden', on);
     stopBtn.classList.toggle('hidden', !on);
   };
+  type Shown = { b: Best; hit: boolean; aim: string };
+  // The build Accept takes, and the newest while Accept is held (shown once let go).
+  let shown: Shown | null = null;
+  let latest: Shown | null = null;
+  let pressing = false;
+  let held = false;
+  let timer = 0;
+  // Set when a run starts: puts a build in the status.
+  let describe = (_s: Shown) => {};
+  const show = (s: Shown) => {
+    shown = s;
+    acceptBtn.disabled = false;
+    acceptBtn.querySelector('span')!.textContent = s.hit ? 'Accept' : 'Accept closest';
+    acceptWrap.querySelector('.near-preview')?.remove();
+    acceptWrap.append(nearPreview(decodePuzzle(s.b.code)));
+    describe(s);
+  };
+  acceptBtn.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || !shown) return;
+    pressing = true;
+    held = false;
+    timer = window.setTimeout(() => {
+      held = true;
+      acceptWrap.classList.add('held');
+    }, 400);
+  });
+  const release = () => {
+    clearTimeout(timer);
+    acceptWrap.classList.remove('held');
+    if (!pressing) return;
+    pressing = false;
+    // A better build that came in meanwhile.
+    if (latest && latest !== shown) show(latest);
+  };
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave'] as const) acceptBtn.addEventListener(t, release);
+  acceptBtn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  acceptBtn.addEventListener('click', (ev) => {
+    // Let go after a long press: only a look, not a take.
+    if (held) {
+      held = false;
+      ev.preventDefault();
+      return;
+    }
+    if (shown) take(shown.b, shown.aim, !shown.hit);
+  });
   /** Stop and edit a build; `closest`: it misses the aim. */
   const take = (b: Near, aim: string, closest: boolean) => {
     run?.cancel();
@@ -270,74 +321,41 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       seed,
     };
     busy(true);
+    shown = latest = null;
+    acceptWrap.querySelector('.near-preview')?.remove();
+    acceptBtn.querySelector('span')!.textContent = 'Accept';
+    acceptBtn.disabled = true;
+    acceptWrap.classList.remove('hidden');
     const spin = el('span', 'spinner');
     spin.setAttribute('aria-hidden', 'true');
-    // The count changes with every seed; the line with the link only when its build does, so
-    // a tap on the link isn't lost to a redraw.
     const counter = document.createTextNode('Generating…');
     const line = el('span');
     status.replaceChildren(spin, ' ', counter, line);
     let tried = 0;
-    // The build the link takes (the best, else the nearest), and the newest while it's held.
-    let shown: { b: Best; hit: boolean } | null = null;
-    let latest: { b: Best; hit: boolean } | null = null;
-    let pressing = false;
-    const draw = (s: { b: Best; hit: boolean }) => {
-      shown = s;
+    describe = (s) => {
       const d = s.b;
       const extra = maximize && d.score !== undefined ? `, ${scoreText(maximize, d.score)}` : '';
-      const link = el('button', 'link-btn', `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'}${extra} (seed ${d.seed})`);
-      link.type = 'button';
-      link.title = 'Use this puzzle';
-      // Hovering the link, focusing it from the keyboard, or holding it down shows the board.
-      const wrap = el('span', 'near-link');
-      wrap.append(link, nearPreview(decodePuzzle(d.code)));
-      let timer = 0;
-      let held = false;
-      link.addEventListener('pointerdown', (ev) => {
-        if (ev.button !== 0) return;
-        pressing = true;
-        held = false;
-        timer = window.setTimeout(() => {
-          held = true;
-          wrap.classList.add('held');
-        }, 400);
-      });
-      const release = () => {
-        clearTimeout(timer);
-        wrap.classList.remove('held');
-        if (!pressing) return;
-        pressing = false;
-        // A better build that came in meanwhile.
-        if (latest && latest !== shown) draw(latest);
-      };
-      for (const t of ['pointerup', 'pointercancel', 'pointerleave'] as const) link.addEventListener(t, release);
-      link.addEventListener('contextmenu', (ev) => ev.preventDefault());
-      link.addEventListener('click', (ev) => {
-        // Let go after a long press: only a look, not a take.
-        if (held) {
-          held = false;
-          ev.preventDefault();
-          return;
-        }
-        take(d, aim, !s.hit);
-      });
-      line.replaceChildren(document.createElement('br'), s.hit ? 'Best so far: ' : `No ${aim} puzzle yet. Closest so far: `, wrap, '.');
+      const text = `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'}${extra} (seed ${d.seed}).`;
+      line.replaceChildren(document.createElement('br'), s.hit ? `Best so far: ${text}` : `No ${aim} puzzle yet. Closest so far: ${text}`);
     };
     stopped = () => {
       spin.remove();
       counter.textContent = `Stopped after ${tried} seed${tried === 1 ? '' : 's'}.`;
-      if (!shown) line.replaceChildren();
+      if (!shown) {
+        line.replaceChildren();
+        acceptWrap.classList.add('hidden');
+      }
     };
     const thisRun = generateInBackground(request, (n, near, best) => {
       if (run !== thisRun) return;
       tried = n;
       counter.textContent = `Generating… (${n} seed${n === 1 ? '' : 's'} tried)`;
-      const next = best ? { b: best, hit: true } : near ? { b: near, hit: false } : null;
-      if (!next || (shown && shown.hit === next.hit && shown.b.seed === next.b.seed)) return;
+      const next = best ? { b: best, hit: true, aim } : near ? { b: near, hit: false, aim } : null;
+      const now = latest ?? shown;
+      if (!next || (now && now.hit === next.hit && now.b.seed === next.b.seed)) return;
       latest = next;
-      // Not while the link is held down: its board stays up until let go.
-      if (!pressing) draw(next);
+      // Not while Accept is held down: its board stays up until let go.
+      if (!pressing) show(next);
     });
     run = thisRun;
     try {
@@ -346,6 +364,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       if (run !== thisRun) return;
       run = null;
       busy(false);
+      acceptWrap.classList.add('hidden');
       if ((err as Error).name !== 'AbortError') status.textContent = (err as Error).message;
     }
   });
@@ -391,7 +410,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   };
 }
 
-/** A small drawing of a board, shown over the link to it. */
+/** A small drawing of a board, shown over Accept. */
 function nearPreview(p: Puzzle): HTMLElement {
   const box = el('span', 'near-preview');
   box.setAttribute('aria-hidden', 'true');
