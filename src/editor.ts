@@ -165,6 +165,8 @@ export class EditorView {
   private scrubHist!: HTMLElement;
   /** The steps the histogram was drawn for, and the one marked. */
   private histKey = '';
+  /** The count the step counter's width was measured for. */
+  private countWidest = '';
   private stepBtn!: HTMLButtonElement;
   private resetBtn!: HTMLButtonElement;
   /**
@@ -586,10 +588,18 @@ export class EditorView {
     const at = this.runAllDepth !== null ? n : Math.min(this.logicSteps, n);
     this.scrub.value = String(at);
     this.scrub.disabled = n === 0;
+    // Room for the widest count with this many steps (its digits all as wide), measured, so the
+    // slider keeps its width as the place shown gains or loses a digit.
+    const widest = `${n} / ${n}${this.stepsDone ? '' : '…'}`;
+    if (widest !== this.countWidest) {
+      this.scrubCount.style.minWidth = '';
+      this.scrubCount.textContent = widest;
+      const w = this.scrubCount.getBoundingClientRect().width;
+      // Folded away: measured once it shows.
+      this.countWidest = w ? widest : '';
+      if (w) this.scrubCount.style.minWidth = `${w}px`;
+    }
     this.scrubCount.textContent = `${at} / ${n}${this.stepsDone ? '' : '…'}`;
-    // Room for the widest count with this many steps (and the …), so the slider keeps its width
-    // as the place shown gains or loses a digit.
-    this.scrubCount.style.minWidth = `${2 * String(n).length + 4}ch`;
     this.drawHist(at);
     // At the slider's end there are no more steps to take (solved, stuck or a mistake).
     const end = this.stepsDone && at >= n;
