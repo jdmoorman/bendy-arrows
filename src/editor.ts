@@ -587,6 +587,9 @@ export class EditorView {
     this.scrub.value = String(at);
     this.scrub.disabled = n === 0;
     this.scrubCount.textContent = `${at} / ${n}${this.stepsDone ? '' : '…'}`;
+    // Room for the widest count with this many steps (and the …), so the slider keeps its width
+    // as the place shown gains or loses a digit.
+    this.scrubCount.style.minWidth = `${2 * String(n).length + 4}ch`;
     this.drawHist(at);
     // At the slider's end there are no more steps to take (solved, stuck or a mistake).
     const end = this.stepsDone && at >= n;

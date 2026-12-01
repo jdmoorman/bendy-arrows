@@ -1387,6 +1387,7 @@ img.icon {
 }
 .scrub-row > .scrub-count {
   flex: 0 0 auto;
+  text-align: right;
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
