@@ -5,7 +5,6 @@ import type { Near } from './generator.worker';
 import { randomSeed } from './generator';
 import { DIFFICULTIES, DIFFICULTY_NAMES, type Difficulty } from './difficulty';
 import { ICONS } from './icons';
-import { CRITERIA, scoreText, type Criterion } from './magic';
 import type { Puzzle } from './model';
 import { padFor, renderBoard } from './render';
 import type { Storage } from './storage';
@@ -29,19 +28,15 @@ const PLACES: [Place, string][] = [
   ['both', 'Both'],
 ];
 
-/** A difficulty, or any: whatever makes the most of "Then maximize". */
-type Target = Difficulty | 'any';
-
 /** The last-used options (the size comes from the sheet's size picker). */
-type Saved = { target: Target; place: Place; maximize: Criterion | 'none' };
+type Saved = { target: Difficulty; place: Place };
 
 function savedOptions(storage: Storage): Saved {
   const o = storage.loadGeneratorOptions() ?? {};
   const oneOf = <T extends string>(v: unknown, list: T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
   return {
-    target: oneOf<Target>(o.target, [...DIFFICULTIES, 'any'], 'easy'),
+    target: oneOf(o.target, DIFFICULTIES, 'easy'),
     place: oneOf(o.place, PLACES.map(([k]) => k), 'black'),
-    maximize: oneOf<Criterion | 'none'>(o.maximize, ['none', ...CRITERIA.map((c) => c.id)], 'none'),
   };
 }
 
@@ -128,10 +123,10 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   // --- Built hint by hint ---
   // Whether the board has obstacles or ends for a build to keep.
   const kept = ctx.current.walls.size + ctx.current.blocked.size + ctx.current.endpoints.length > 0;
-  // The difficulties with their points, and Any: all for "Then maximize", whatever the points.
+  // The difficulties with their points.
   const difficulty = segmented(
     'Difficulty',
-    [...DIFFS.map(([d, name]): [Target, string] => [d, twoLines(name, rangeText(band(d), d === 'veryhard'))]), ['any', twoLines('Any', '0+')]],
+    DIFFS.map(([d, name]): [Difficulty, string] => [d, twoLines(name, rangeText(band(d), d === 'veryhard'))]),
     o.target,
     (v) => {
       o.target = v;
@@ -139,21 +134,6 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     },
   );
   difficulty.classList.add('difficulty-picker');
-  // Each step's placement, and among builds in the difficulty the one, with the most of this
-  // (the trial: one-shots only).
-  const maximizePicker = el('select', 'text-input maximize-picker') as HTMLSelectElement;
-  maximizePicker.setAttribute('aria-label', 'Then maximize');
-  const criteria = CRITERIA.filter((c) => ctx.current.oneShot || !c.oneShotOnly);
-  for (const [v, text] of [['none', 'Nothing'], ...criteria.map((c) => [c.id, c.pick])]) {
-    const opt = el('option', '', text);
-    opt.value = v;
-    maximizePicker.append(opt);
-  }
-  maximizePicker.value = criteria.some((c) => c.id === o.maximize) ? o.maximize : 'none';
-  maximizePicker.addEventListener('change', () => {
-    o.maximize = maximizePicker.value as Criterion | 'none';
-    save();
-  });
   const options = [
     el('p', 'field-label', 'Desired difficulty<span class="field-sub">Point range</span>'),
     difficulty,
@@ -162,8 +142,6 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
       o.place = v;
       save();
     }),
-    el('p', 'field-label', 'Then maximize'),
-    maximizePicker,
   ];
   // A one-shot or a classic, as the board is set.
   const builder = ctx.current.oneShot ? ('oneshot' as const) : ('classic' as const);
@@ -259,20 +237,15 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     const typed = Number.parseInt(seedInput.value, 10);
     const seed = Number.isFinite(typed) ? Math.abs(typed) : randomSeed();
     seedInput.value = String(seed);
-    const any = o.target === 'any';
     // What was asked for, as the status and the editor's message name it.
-    const aim = any ? 'any' : DIFFICULTY_NAMES[o.target as Difficulty].toLowerCase();
-    const maximize = maximizePicker.value === 'none' ? undefined : (maximizePicker.value as Criterion);
+    const aim = DIFFICULTY_NAMES[o.target].toLowerCase();
     const request = {
       build: builder,
       w: ctx.current.w,
       h: ctx.current.h,
-      // With Any, only a name.
-      target: any ? 'easy' : (o.target as Difficulty),
-      any,
+      target: o.target,
       place: o.place,
       fixed: kept ? encodePuzzle({ ...ctx.current, oneShot: false }) : undefined,
-      maximize,
       seed,
     };
     busy(true);
@@ -289,8 +262,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     let tried = 0;
     describe = (s) => {
       const d = s.b;
-      const extra = maximize && d.score !== undefined ? `, ${scoreText(maximize, d.score)}` : '';
-      const text = `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'}${extra} (seed ${d.seed}).`;
+      const text = `${DIFFICULTY_NAMES[d.difficulty].toLowerCase()}, ${d.points} point${d.points === 1 ? '' : 's'} (seed ${d.seed}).`;
       line.replaceChildren(document.createElement('br'), s.hit ? `Best so far: ${text}` : `No ${aim} puzzle yet. Closest so far: ${text}`);
     };
     stopped = () => {

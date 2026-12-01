@@ -6,7 +6,8 @@ import { record } from '../out';
 
 // What `--maximize` does to the builds: for each builder and criterion, the same seeds built
 // with and without it, and the mean criterion score of those hitting the difficulty.
-// Env: PREFER_BUILDS (default "oneshot classic"), PREFER_CRITERIA, PREFER_COUNT (seeds, default 24), PREFER_DIFF (default hard).
+// Env: PREFER_BUILDS (default "oneshot classic"), PREFER_CRITERIA, PREFER_COUNT (seeds, default 24), PREFER_DIFF (default hard;
+// `any` builds with --any, keeping every build).
 const ba = new URL('../../native/target/release/ba', import.meta.url).pathname;
 const builds = (process.env.PREFER_BUILDS ?? 'oneshot classic').split(' ');
 const criteria = (process.env.PREFER_CRITERIA ?? 'sparse diverse bendy straight noSeal bottlenecks loopDodge balance1 balance2 trial').split(' ') as Criterion[];
@@ -14,15 +15,16 @@ const count = Number(process.env.PREFER_COUNT ?? 24);
 const diff = process.env.PREFER_DIFF ?? 'hard';
 
 function run(build: string, prefer?: Criterion) {
-  const args = [build, '--size', '7x7', '--difficulty', diff, '--place', 'both', '--seed', '1', '--count', String(count), '--threads', '8'];
-  if (prefer) args.push('--maximize', prefer);
+  const args = [build, '--size', '7x7', '--place', 'both', '--seed', '1', '--count', String(count), '--threads', '8'];
+  args.push(...(diff === 'any' ? ['--any'] : ['--difficulty', diff]));
+  if (prefer) args.splice(1, 0, '--maximize', prefer);
   const t = Date.now();
   const out = execFileSync(ba, args, { encoding: 'utf8', maxBuffer: 1 << 26 });
   const rows = out
     .split('\n')
     .filter((l) => l.startsWith('{'))
     .map((l) => JSON.parse(l) as { seed: number; code: string; difficulty: string });
-  return { rows: rows.filter((r) => r.difficulty === diff), ms: Date.now() - t, last: Math.max(...rows.map((r) => r.seed)) };
+  return { rows: rows.filter((r) => diff === 'any' || r.difficulty === diff), ms: Date.now() - t, last: Math.max(...rows.map((r) => r.seed)) };
 }
 
 it('prefer', () => {
