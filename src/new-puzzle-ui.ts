@@ -187,7 +187,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const maximizePicker = el('select', 'text-input maximize-picker') as HTMLSelectElement;
   maximizePicker.setAttribute('aria-label', 'Then maximize');
   const criteria = CRITERIA.filter((c) => ctx.current.oneShot || !c.oneShotOnly);
-  for (const [v, text] of [['none', 'Nothing'], ...criteria.map((c) => [c.id, c.id === 'sparse' ? 'Sparsity (fewest obstacles)' : `Uses of ${c.label}`])]) {
+  for (const [v, text] of [['none', 'Nothing'], ...criteria.map((c) => [c.id, c.pick])]) {
     const opt = el('option', '', text);
     opt.value = v;
     maximizePicker.append(opt);
