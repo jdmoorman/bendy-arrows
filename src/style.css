@@ -1827,6 +1827,27 @@ img.icon {
   font-size: 0.7rem;
   font-weight: 600;
 }
+/* A card's rating: the dots (or "stuck"), then the points (under them on a card too narrow). */
+.rating {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  column-gap: 4px;
+}
+.rating .difficulty {
+  gap: 2px;
+}
+.rating .difficulty i {
+  width: 6px;
+  height: 6px;
+}
+.rating-points {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 /* The dots not coloured in: the pale border grey, well apart from the colours. */
 .difficulty i {
   width: 7px;
@@ -1976,6 +1997,7 @@ img.icon {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  line-height: 1.2;
   font-size: 0.7rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;

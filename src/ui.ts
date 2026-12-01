@@ -6,12 +6,19 @@ import { ICONS } from './icons';
  * A difficulty (see difficulty.ts) as four dots, as many coloured in as it is hard (green,
  * yellow, orange, red), the rest grey.
  */
-/** A rating on a level card: the difficulty's dots, or "stuck" when the hints get stuck. */
+/**
+ * A rating on a level card: the difficulty's dots, or "stuck" when the hints get stuck, then its
+ * points ("12 Pts"; "12+ Pts" when stuck, as it takes more).
+ */
 export function ratingBadge(h: { points: number; stuck: boolean }): HTMLElement {
-  if (!h.stuck) return difficultyBadge(difficultyLevel(h));
-  const badge = el('span', 'rating-stuck', 'stuck');
-  badge.title = 'The hints get stuck';
-  return badge;
+  const wrap = el('span', 'rating');
+  let badge = difficultyBadge(difficultyLevel(h));
+  if (h.stuck) {
+    badge = el('span', 'rating-stuck', 'stuck');
+    badge.title = 'The hints get stuck';
+  }
+  wrap.append(badge, el('span', 'rating-points', `${h.points}${h.stuck ? '+' : ''} Pts`));
+  return wrap;
 }
 
 export function difficultyBadge(d: CodeDifficulty): HTMLElement {
