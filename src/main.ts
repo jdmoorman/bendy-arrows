@@ -269,11 +269,6 @@ app.querySelector('[data-act=share]')!.addEventListener('click', () => {
 /** Save the editor's puzzle, or the one being played, to the library. */
 function saveCurrent(fromEditor: boolean, toLibrary = false) {
   const editing = fromEditor && !puzzlesEqual(playing, editor.current);
-  // A puzzle needs its ends before it can be saved; the editor says what's missing.
-  if (editing && !editor.checkPlayable()) {
-    setTab('edit');
-    return;
-  }
   // Running locally, a pack level saves back into src/levels.ts.
   const level = fromLevel && !(editing && editor.replaced) ? fromLevel : undefined;
   if (import.meta.env.DEV && level && !toLibrary) {

@@ -1,4 +1,5 @@
 import { decodePuzzle } from './codec';
+import { missingEnds } from './rules';
 import { ICONS } from './icons';
 import { COLLECTIONS, libraryRows, needsRating, type LibRow, type Rating } from './library-table';
 import type { Puzzle } from './model';
@@ -271,7 +272,10 @@ export class LibraryView {
     const size = el('span', 'lib-card-size', `${r.puzzle.w}×${r.puzzle.h}`);
     if (r.solved) size.prepend(el('span', 'lib-check', ICONS.check));
     t.append(svg, size);
-    if (r.unique === false) {
+    if (missingEnds(r.puzzle)) {
+      // Saved without its ends: no solution to rate yet.
+      t.append(el('span', 'pack-tile-label lib-nonunique', 'no ends'));
+    } else if (r.unique === false) {
       // That it isn't unique (the board shows how far the hints get).
       t.append(el('span', 'pack-tile-label lib-nonunique', 'nonunique'));
     } else if (typeof r.points === 'number') t.append(ratingBadge({ points: r.points, stuck: !!r.stuck }));
@@ -280,7 +284,7 @@ export class LibraryView {
       pack.textContent = r.pack;
       t.append(pack);
     }
-    t.setAttribute('aria-label', `${r.oneShot ? 'One-shot' : 'Classic'} puzzle, ${r.puzzle.w} by ${r.puzzle.h}${r.unique === false ? ', more than one solution' : ''}${r.solved ? ', solved' : ''}${r.pack ? `, in ${r.pack}` : ''}`);
+    t.setAttribute('aria-label', `${r.oneShot ? 'One-shot' : 'Classic'} puzzle, ${r.puzzle.w} by ${r.puzzle.h}${missingEnds(r.puzzle) ? ', without its ends' : r.unique === false ? ', more than one solution' : ''}${r.solved ? ', solved' : ''}${r.pack ? `, in ${r.pack}` : ''}`);
     t.addEventListener('click', () => this.open(r));
     t.addEventListener('keydown', (ev) => {
       if (ev.target === t && (ev.key === 'Enter' || ev.key === ' ')) {
