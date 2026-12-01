@@ -1054,6 +1054,7 @@ img.icon {
 }
 .lib-card-size {
   display: flex;
+  white-space: nowrap;
   align-items: center;
   gap: 2px;
   font-size: 0.75rem;
@@ -1988,6 +1989,9 @@ img.icon {
   font-size: 0.75rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+.pack-tile-label .nowrap {
+  white-space: nowrap;
 }
 /* The difficulty dots, under the label: one line, so the tile keeps its size under the mouse. */
 .pack-tile-rating {

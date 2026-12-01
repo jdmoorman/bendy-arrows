@@ -447,7 +447,8 @@ export class PacksView {
         const repeat = repeats.get(`${pi}:${i}`);
         const kind = isOneShot(p) !== this.packs[pi].oneShot ? (isOneShot(p) ? 'one-shot' : 'not a one-shot') : '';
         const bad = kind || shapeProblem(code) || (this.solutions.get(code)?.unique === false ? 'not unique' : repeat ? `same path as ${repeat}` : '');
-        label.textContent = `${i + 1} · ${p.w}×${p.h}${bad ? ` · ${bad}` : ''}`;
+        // Its number and size on one line; only a problem's note may wrap.
+        label.replaceChildren(el('span', 'nowrap', `${i + 1} · ${p.w}×${p.h}`), bad ? ` · ${bad}` : '');
         t.classList.toggle('bad', !!bad);
         const r = this.ratings.get(code);
         const rating = t.querySelector('.pack-tile-rating')!;
