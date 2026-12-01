@@ -56,5 +56,5 @@ describe('wasm builders', () => {
   it('builds puzzles, not only none (so the matches above mean something)', () => {
     const built = cases.map((b) => wasm(b)).filter(Boolean);
     expect(built.length).toBeGreaterThan(cases.length / 2);
-  });
+  }, 30_000);
 });

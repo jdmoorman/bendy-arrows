@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { criterionScore, scoreText, turnShare } from '../src/magic';
+import { boardProblem, criterionScore, scoreText, turnShare } from '../src/magic';
 import { createPuzzle, portEnd, portId } from '../src/model';
 
 describe('turnShare', () => {
@@ -26,5 +26,16 @@ describe('criterionScore', () => {
     expect(scoreText('straight', -50)).toBe('turns at 50% of tiles');
     expect(scoreText('black', 1)).toBe('1 black tile');
     expect(criterionScore(p, 'diverse')).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('boardProblem', () => {
+  it('refuses a board that already has a unique solution', () => {
+    const p = createPuzzle(3, 1);
+    p.endpoints = [portEnd(portId(p, 'left', 0)), portEnd(portId(p, 'right', 0))];
+    expect(boardProblem(p)).toBe('It already has a unique solution.');
+    // One end only: more than one path.
+    p.endpoints = p.endpoints.slice(0, 1);
+    expect(boardProblem(p)).toBeNull();
   });
 });

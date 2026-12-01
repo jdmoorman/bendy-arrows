@@ -1,3 +1,4 @@
+import { templateProblem } from './build';
 import { difficultyOf, hintRun, type Difficulty } from './difficulty';
 import type { Deduction } from './logic';
 import { cellRC, edgeCells, portCell, portSide, type Puzzle, type Side } from './model';
@@ -101,4 +102,15 @@ export function turnShare(p: Puzzle): number {
   let turns = 0;
   for (const w of ways.values()) if (w.length === 2 && (w[0][0] !== -w[1][0] || w[0][1] !== -w[1][1])) turns++;
   return ways.size ? Math.round((100 * turns) / ways.size) : 0;
+}
+
+/**
+ * Why Magic can't build on a board, or null: as templateProblem, or both its ends placed and
+ * it already has a unique solution (nothing for a build to add).
+ */
+export function boardProblem(p: Puzzle): string | null {
+  const problem = templateProblem(p);
+  if (problem) return problem;
+  if (p.endpoints.length === 2 && solve(p, { maxSolutions: 2 }).status === 'unique') return 'It already has a unique solution.';
+  return null;
 }
