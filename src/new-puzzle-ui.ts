@@ -3,7 +3,7 @@ import { decodePuzzle, encodePuzzle } from './codec';
 import { checkBoardInBackground, generateInBackground, type Best, type GeneratorRun } from './generator-client';
 import type { Near } from './generator.worker';
 import { randomSeed } from './generator';
-import { DIFFICULTIES, DIFFICULTY_NAMES, difficultyOf, type Difficulty } from './difficulty';
+import { DIFFICULTIES, DIFFICULTY_NAMES, type Difficulty } from './difficulty';
 import { ICONS } from './icons';
 import { CRITERIA, scoreText, type Criterion } from './magic';
 import type { Puzzle } from './model';
@@ -29,23 +29,18 @@ const PLACES: [Place, string][] = [
   ['both', 'Both'],
 ];
 
-/** A difficulty, or the points range in `range`. */
-type Target = Difficulty | 'custom';
-/** The most points a custom range can ask for. */
-const MAX_POINTS = 200;
+/** A difficulty, or any: whatever makes the most of "Then maximize". */
+type Target = Difficulty | 'any';
 
 /** The last-used options (the size comes from the sheet's size picker). */
-type Saved = { target: Target; place: Place; range: [number, number]; maximize: Criterion | 'none' };
+type Saved = { target: Target; place: Place; maximize: Criterion | 'none' };
 
 function savedOptions(storage: Storage): Saved {
   const o = storage.loadGeneratorOptions() ?? {};
   const oneOf = <T extends string>(v: unknown, list: T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
-  const r = o.range;
-  const ok = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= MAX_POINTS;
   return {
-    target: oneOf<Target>(o.target, [...DIFFICULTIES, 'custom'], 'easy'),
+    target: oneOf<Target>(o.target, [...DIFFICULTIES, 'any'], 'easy'),
     place: oneOf(o.place, PLACES.map(([k]) => k), 'black'),
-    range: Array.isArray(r) && ok(r[0]) && ok(r[1]) && r[0] <= r[1] ? [r[0], r[1]] : band('hard'),
     maximize: oneOf<Criterion | 'none'>(o.maximize, ['none', ...CRITERIA.map((c) => c.id)], 'none'),
   };
 }
@@ -133,57 +128,19 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   // --- Built hint by hint ---
   // Whether the board has obstacles or ends for a build to keep.
   const kept = ctx.current.walls.size + ctx.current.blocked.size + ctx.current.endpoints.length > 0;
-  // The difficulties with their points, and a range of points to choose.
-  const customSub = () => rangeText(o.range);
+  // The difficulties with their points, and Any: all for "Then maximize", whatever the points.
   const difficulty = segmented(
     'Difficulty',
-    [...DIFFS.map(([d, name]): [Target, string] => [d, twoLines(name, rangeText(band(d), d === 'veryhard'))]), ['custom', twoLines('Custom', customSub())]],
+    [...DIFFS.map(([d, name]): [Target, string] => [d, twoLines(name, rangeText(band(d), d === 'veryhard'))]), ['any', twoLines('Any', '0+')]],
     o.target,
     (v) => {
       o.target = v;
-      rangeRow.classList.toggle('hidden', v !== 'custom');
       save();
     },
   );
   difficulty.classList.add('difficulty-picker');
-  const customLabel = difficulty.querySelector<HTMLElement>('[data-value=custom] .seg-sub')!;
-  const pointsInput = (value: number, label: string) => {
-    const i = el('input', 'text-input') as HTMLInputElement;
-    i.type = 'number';
-    i.inputMode = 'numeric';
-    i.min = '0';
-    i.max = String(MAX_POINTS);
-    i.value = String(value);
-    i.setAttribute('aria-label', label);
-    return i;
-  };
-  const loInput = pointsInput(o.range[0], 'Fewest points');
-  const hiInput = pointsInput(o.range[1], 'Most points');
-  // Whole numbers from 0 to MAX_POINTS, the lower first (swapped if typed the other way round).
-  const readRange = () => {
-    const n = (i: HTMLInputElement, d: number) => {
-      const v = Number.parseInt(i.value, 10);
-      return Number.isFinite(v) ? Math.max(0, Math.min(MAX_POINTS, v)) : d;
-    };
-    const a = n(loInput, o.range[0]);
-    const b = n(hiInput, o.range[1]);
-    o.range = a <= b ? [a, b] : [b, a];
-    customLabel.textContent = customSub();
-    save();
-  };
-  const settle = () => {
-    readRange();
-    loInput.value = String(o.range[0]);
-    hiInput.value = String(o.range[1]);
-  };
-  for (const i of [loInput, hiInput]) {
-    i.addEventListener('input', readRange);
-    i.addEventListener('change', settle);
-  }
-  const rangeRow = el('div', 'range-row points-range');
-  rangeRow.append(el('span', 'field-label', 'Points'), loInput, el('span', 'field-label', 'to'), hiInput);
-  rangeRow.classList.toggle('hidden', o.target !== 'custom');
-  // Among builds in the difficulty, the one with the most of this (the trial: one-shots only).
+  // Each step's placement, and among builds in the difficulty the one, with the most of this
+  // (the trial: one-shots only).
   const maximizePicker = el('select', 'text-input maximize-picker') as HTMLSelectElement;
   maximizePicker.setAttribute('aria-label', 'Then maximize');
   const criteria = CRITERIA.filter((c) => ctx.current.oneShot || !c.oneShotOnly);
@@ -200,7 +157,6 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const options = [
     el('p', 'field-label', 'Desired difficulty<span class="field-sub">Point range</span>'),
     difficulty,
-    rangeRow,
     el('p', 'field-label', 'Puts on'),
     segmented('Puts on', PLACES, o.place, (v) => {
       o.place = v;
@@ -303,18 +259,17 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     const typed = Number.parseInt(seedInput.value, 10);
     const seed = Number.isFinite(typed) ? Math.abs(typed) : randomSeed();
     seedInput.value = String(seed);
-    if (o.target === 'custom') settle();
-    const range = o.target === 'custom' ? o.range : undefined;
+    const any = o.target === 'any';
     // What was asked for, as the status and the editor's message name it.
-    const aim = range ? `${rangeText(range)}-point` : DIFFICULTY_NAMES[o.target as Difficulty].toLowerCase();
+    const aim = any ? 'any' : DIFFICULTY_NAMES[o.target as Difficulty].toLowerCase();
     const maximize = maximizePicker.value === 'none' ? undefined : (maximizePicker.value as Criterion);
     const request = {
       build: builder,
       w: ctx.current.w,
       h: ctx.current.h,
-      // With a range, the difficulty of its fewest points (only a name: the range is the aim).
-      target: range ? difficultyOf({ points: range[0], stuck: false }) : (o.target as Difficulty),
-      range,
+      // With Any, only a name.
+      target: any ? 'easy' : (o.target as Difficulty),
+      any,
       place: o.place,
       fixed: kept ? encodePuzzle({ ...ctx.current, oneShot: false }) : undefined,
       maximize,

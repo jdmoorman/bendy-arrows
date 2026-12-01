@@ -1,26 +1,21 @@
 import { templateProblem } from './build';
-import { difficultyOf, hintRun, type Difficulty } from './difficulty';
+import { hintRun, type Difficulty } from './difficulty';
 import type { Deduction } from './logic';
 import { cellRC, edgeCells, portCell, portSide, type Puzzle, type Side } from './model';
 import { solve } from './solver';
 
 /**
- * What Magic's builds aim for: a difficulty, or a range of points (`target` then only names
- * it, as the difficulty of the range's fewest).
+ * What Magic's builds aim for: a difficulty, or with `any`, none (`target` then only names it):
+ * the builds make all they can of "Then maximize", whatever their points.
  */
 export interface Aim {
   target: Difficulty;
-  range?: [number, number];
+  any?: boolean;
 }
 
-/**
- * Whether a build hits the aim: rates its difficulty, or with a range, has points within it
- * (and isn't a board the hints got stuck on, whose points don't count).
- */
+/** Whether a build hits the aim: rates its difficulty (any, with `any`). */
 export function hits(aim: Aim, b: { difficulty: Difficulty; points: number }): boolean {
-  if (!aim.range) return b.difficulty === aim.target;
-  const [lo, hi] = aim.range;
-  return b.points >= lo && b.points <= hi && b.difficulty === difficultyOf({ points: b.points, stuck: false });
+  return !!aim.any || b.difficulty === aim.target;
 }
 
 /**

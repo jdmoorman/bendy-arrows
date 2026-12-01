@@ -39,6 +39,9 @@ pub struct ClassicOpts {
     pub ends: Vec<usize>,
     /// What else each step makes the most of (see `prefer::choose`).
     pub prefer: Option<Prefer>,
+    /// No aim: each step the placement making the most of `prefer` (of `prefer::ANY` that draw
+    /// further; else the first), whatever its points, and no tuning.
+    pub any: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -211,7 +214,9 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
             let f = if q_hc.stuck { q_st.segs.len() as f64 / full as f64 } else { 1.0 };
             let share = total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f;
             let lines = q_st.segs.len() as f64;
-            let off = if !o.max {
+            let off = if o.any {
+                0.0
+            } else if !o.max {
                 (q_hc.points as f64 - share).abs()
             } else {
                 -match o.score {
@@ -234,7 +239,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
             if o.prefer.is_some() {
                 rated.push(cand);
                 *nears += near as usize;
-                return *nears >= NEAR;
+                return *nears >= if o.any { prefer::ANY } else { NEAR };
             }
             if best.as_ref().map_or(true, |b| cand.3 < b.3) {
                 *best = Some(cand);
@@ -301,7 +306,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         return None;
     }
     why(seed, &format!("built {} ends {:?}", crate::codec::encode(&p, 0), p.endpoints));
-    if matches!(o.place, Place::Walls | Place::Both) {
+    if !o.any && matches!(o.place, Place::Walls | Place::Both) {
         (p, hc) = tune(p, hc, st, (lo, hi), &keep, o.move_budget, &mut rand, seed);
     }
     Some(ClassicResult { points: hc.points, tier: difficulty_of(&hc), puzzle: p })

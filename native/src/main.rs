@@ -45,6 +45,8 @@ fn usage() -> ! {
       --pair-budget N  pairs tried each step until N let the stroke draw further (default 25)
       --maximize C     each step, of placements near the aim, the one making the most of Magic's
                        criterion C (sparse, diverse, bendy, straight, noSeal, ...)
+      --any            no aim: each step, of 30 placements that draw further, the one making the
+                       most of --maximize (else the first), whatever the points; no tuning
       --marginal       with walls (--place walls|both): each step the placement gaining the most
                        points per tile gained, then walls taken off, put on or moved until the
                        points are in the band
@@ -69,6 +71,7 @@ fn usage() -> ! {
       --overshoot X    as oneshot (default 1)
       --pair-budget N  pairs tried when no single clue draws further (default 25)
       --maximize C     as for oneshot
+      --any            as for oneshot
       --build share|max  share: each clue nearest the target's share of points (default
                        with black tiles only, or below hard);
                        max: the dearest of --sample N clues that draw further (default 30)
@@ -115,7 +118,7 @@ impl Args {
             let a = &args[i];
             if let Some(name) = a.strip_prefix("--") {
                 let takes = i + 1 < args.len() && !args[i + 1].starts_with("--");
-                let boolean = matches!(name, "minimal" | "one-shot" | "greedy" | "random" | "solution");
+                let boolean = matches!(name, "minimal" | "one-shot" | "greedy" | "random" | "solution" | "any");
                 if takes && !boolean {
                     flags.push((name.to_string(), args[i + 1].clone()));
                     i += 2;
@@ -475,7 +478,7 @@ fn cmd_oneshot(a: &Args) {
         eprintln!("--marginal needs walls to tune: --place walls or both");
         std::process::exit(2);
     }
-    let o = OneOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a) };
+    let o = OneOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a), any: a.has("any") };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;
@@ -592,10 +595,10 @@ fn cmd_classic(a: &Args) {
         std::process::exit(2);
     }
     let o = ClassicOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())),
-        max: match a.get("build").unwrap_or(if walls && aim_top { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
+        max: match a.get("build").unwrap_or(if walls && aim_top && !a.has("any") { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
         score: match a.get("score").unwrap_or(if walls { "marginal" } else { "total" }) { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),
-        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a) };
+        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a), any: a.has("any") };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = classic(&o, seed)?;

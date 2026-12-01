@@ -31,14 +31,15 @@ for (const build of ['oneshot', 'classic'] as const) {
     cases.push({ build, w: 5, h: 5, target: 'easy', place: 'walls', seed });
     cases.push({ build, w: 5, h: 5, target: 'medium', place: 'both', seed, fixed: oneEnd });
     cases.push({ build, w: 5, h: 5, target: 'medium', place: 'black', seed, fixed: bothEnds });
-    cases.push({ build, w: 5, h: 5, target: 'medium', range: [5, 8], place: 'both', seed });
     // Making the most of a criterion each step.
     cases.push({ build, w: 5, h: 5, target: 'medium', place: 'both', seed, prefer: seed === 1 ? 'bendy' : seed === 2 ? 'sparse' : 'balance1' });
+    // No aim: all for the criterion.
+    cases.push({ build, w: 5, h: 5, target: 'easy', any: true, place: 'both', seed, prefer: 'bendy' });
   }
 }
 
 describe('wasm builders', () => {
-  it.each(cases)('$build $target $range $place seed $seed $fixed $prefer: one solution, the same each time, keeping the board', (b) => {
+  it.each(cases)('$build $target $any $place seed $seed $fixed $prefer: one solution, the same each time, keeping the board', (b) => {
     const r = wasm(b);
     expect(wasm(b)).toEqual(r);
     if (!r) return;

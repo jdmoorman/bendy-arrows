@@ -85,6 +85,9 @@ fn turns(p: &Puzzle, st: &LogicState) -> f64 {
 /// Placements rated near the aim that a step looks for before it picks.
 pub const NEAR: usize = 8;
 
+/// Placements an Any build (no aim: see `ClassicOpts::any`) rates each step before it picks.
+pub const ANY: usize = 30;
+
 /// Points a placement may be further off the aim than the nearest and still be picked for its
 /// score.
 pub const TOL: f64 = 2.0;

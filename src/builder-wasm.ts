@@ -8,8 +8,8 @@ export interface WasmBuild {
   w: number;
   h: number;
   target: Difficulty;
-  /** Points to aim within instead of the target's band. */
-  range?: [number, number];
+  /** No aim: each step makes the most of `prefer`, whatever the points (`target` only names it). */
+  any?: boolean;
   place: Place;
   seed: number;
   /** The board to build on (a code): its walls, black tiles and ends stay. */
@@ -40,7 +40,7 @@ export async function wasmBuilder(source: BufferSource | Promise<Response>): Pro
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   return (b) => {
-    const req = enc.encode([b.build, b.range ? b.range.join('-') : b.target, b.place, b.seed, b.w, b.h, b.fixed ?? '', b.prefer ? `max=${b.prefer}` : ''].filter((x) => x !== '').join(' '));
+    const req = enc.encode([b.build, b.any ? 'any' : b.target, b.place, b.seed, b.w, b.h, b.fixed ?? '', b.prefer ? `max=${b.prefer}` : ''].filter((x) => x !== '').join(' '));
     const ptr = x.alloc(req.length);
     new Uint8Array(x.memory.buffer, ptr, req.length).set(req);
     const len = x.build(ptr, req.length);

@@ -145,6 +145,9 @@ pub struct OneOpts {
     pub ends: Vec<usize>,
     /// What else each step makes the most of (see `prefer::choose`).
     pub prefer: Option<Prefer>,
+    /// No aim: each step the placement making the most of `prefer` (of `prefer::ANY` that draw
+    /// further; else the first), whatever its points, and no tuning.
+    pub any: bool,
 }
 
 pub struct OneResult {
@@ -517,7 +520,9 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
             // The target scaled by `overshoot` at the start, easing down to the target itself
             // by the end, then taken in proportion to the stroke drawn.
             let share = share_at(q_tiles.len(), q_open);
-            let off = if o.marginal {
+            let off = if o.any {
+                0.0
+            } else if o.marginal {
                 -(prog.points as f64 - at.points as f64) / (q_tiles.len() - tiles.len()) as f64
             } else {
                 (prog.points as f64 - share).abs()
@@ -537,7 +542,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
             if o.prefer.is_some() {
                 rated.push(cand);
                 *nears += near as usize;
-                return *nears >= NEAR;
+                return *nears >= if o.any { prefer::ANY } else { NEAR };
             }
             if best.as_ref().map_or(true, |b| cand.3 < b.3) {
                 *best = Some(cand);
@@ -634,7 +639,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
         return None;
     }
     let mut hc = difficulty_points(&p, None, &Opts::default());
-    if o.marginal && !hc.stuck {
+    if o.marginal && !o.any && !hc.stuck {
         let (lo, hi) = aim_band(o.target, o.range);
         let (h0, st0) = hint_run(&p, None, &Opts::default());
         let keep = o.fixed.as_ref().map_or_else(OSet::new, |f| f.walls.clone());
