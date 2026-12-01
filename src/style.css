@@ -1309,7 +1309,7 @@ img.icon {
   min-height: 2px;
   box-sizing: border-box;
   margin: 0;
-  padding: 0 1px;
+  padding: 0;
   border: 0;
   background: none;
   cursor: pointer;

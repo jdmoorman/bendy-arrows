@@ -327,6 +327,7 @@ export class EditorView {
     this.scrub = q<HTMLInputElement>('.logic-scrub');
     this.scrubCount = q<HTMLElement>('.scrub-count');
     this.scrubHist = q<HTMLElement>('.scrub-hist');
+    new ResizeObserver(() => this.layoutHist()).observe(this.scrubHist);
     this.scrub.addEventListener('input', () => this.showSteps(Number(this.scrub.value)));
     this.runAllBtn = q<HTMLButtonElement>('[data-logic=fast]');
     this.runAllBtn.addEventListener('click', () => (this.runAll ? this.cancelRunAll() : this.fastForwardLogic()));
@@ -619,8 +620,6 @@ export class EditorView {
       bar.type = 'button';
       bar.tabIndex = -1;
       bar.className = `hist-bar${i + 1 === at ? ' now' : ''}`;
-      bar.style.left = `${(100 * i) / n}%`;
-      bar.style.width = `${100 / n}%`;
       bar.style.height = one ? '100%' : `${(100 * Math.log1p(options.length)) / Math.log1p(max)}%`;
       // Cheapest at the bottom: each difficulty its share of the bar.
       const by = new Map<number, number>();
@@ -657,6 +656,30 @@ export class EditorView {
       return bar;
     });
     this.scrubHist.replaceChildren(...bars);
+    this.layoutHist();
+  }
+
+  /**
+   * Place the histogram's bars on whole device pixels (each from its step's share of the width,
+   * less a gap), so the gaps between them are all the same: percentages land between pixels and
+   * round unevenly.
+   */
+  private layoutHist() {
+    const bars = [...this.scrubHist.children] as HTMLElement[];
+    const n = bars.length;
+    if (!n) return;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = this.scrubHist.getBoundingClientRect();
+    // In device pixels, from the page's left edge (so the bars' edges land on whole ones).
+    const x0 = rect.left * dpr;
+    const width = rect.width * dpr;
+    const gap = Math.max(1, Math.round(2 * dpr));
+    bars.forEach((bar, i) => {
+      const l = Math.round(x0 + (i * width) / n);
+      const r = Math.round(x0 + ((i + 1) * width) / n);
+      bar.style.left = `${(l - x0) / dpr}px`;
+      bar.style.width = `${Math.max(1, r - l - gap) / dpr}px`;
+    });
   }
 
   /** Run every rule (the hints') until they find nothing more, as one step, in a worker (it can take a while). */
