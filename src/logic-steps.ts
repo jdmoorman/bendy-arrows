@@ -36,11 +36,25 @@ export type LogicStep =
   | { kind: 'none' };
 
 /** One move the rules find: its rule, difficulty points, tile, and the lines and X marks it adds. */
-export type MoveOption = { rule: RuleId; points: number; cell: number; lines: number; xs: number };
+/**
+ * A move: its rule, difficulty points, tile and the marks it adds. An area rule's (Bottlenecks,
+ * Checkerboard balance) is named by the border it marks first (`edge`, `cell` one of its tiles) and
+ * its area's size, as its own tile is only the area's first.
+ */
+export type MoveOption = { rule: RuleId; points: number; cell: number; lines: number; xs: number; edge?: number; area?: number };
 
 /** A deduction as a move from `base`. */
-function moveOf(base: LogicState, d: Deduction): MoveOption {
-  return { rule: d.rule, points: hintPoints(d), cell: d.cell, lines: d.segments.filter((e) => !base.segments.has(e)).length, xs: d.xs.filter((e) => !base.xs.has(e)).length };
+function moveOf(p: Puzzle, base: LogicState, d: Deduction): MoveOption {
+  const lines = d.segments.filter((e) => !base.segments.has(e));
+  const xs = d.xs.filter((e) => !base.xs.has(e));
+  const o: MoveOption = { rule: d.rule, points: hintPoints(d), cell: d.cell, lines: lines.length, xs: xs.length };
+  const edge = lines[0] ?? xs[0];
+  if ((d.rule === 'balance' || d.rule === 'bottlenecks') && edge !== undefined) {
+    o.edge = edge;
+    o.cell = edgeCells(p, edge)[0];
+    if (d.cells) o.area = d.cells.length;
+  }
+  return o;
 }
 
 /** The moves as easy as the easiest: its difficulty points. */
@@ -74,14 +88,14 @@ export function logicStep(p: Puzzle, logic: LogicState, rules: RuleId[], opts: L
     const seen = new Map<string, MoveOption>();
     for (const x of deductions(p, base, rules, head === undefined ? opts : { ...opts, focus: head })) {
       const k = marksKey(base, x);
-      const o = moveOf(base, x);
+      const o = moveOf(p, base, x);
       // The same marks by more than one rule: the cheapest.
       const had = seen.get(k);
       if (k !== '|' && (!had || o.points < had.points)) seen.set(k, o);
     }
     // The step itself (a one-shot's may be X marks no single rule finds alone).
     const own = marksKey(base, d);
-    if (!seen.has(own)) seen.set(own, moveOf(base, d));
+    if (!seen.has(own)) seen.set(own, moveOf(p, base, d));
     const rank = (r: RuleId) => [...RULES, TRIAL_RULE].findIndex((x) => x.id === r);
     options = [...seen.values()].sort((a, b) => a.points - b.points || rank(a.rule) - rank(b.rule) || a.cell - b.cell);
   }
@@ -145,8 +159,10 @@ export function optionsText(options: MoveOption[]): string {
 }
 
 /** A move in words, its tile named as the grid coordinates label it: "Continue at E3: 2 lines, 1 X (1 point)". */
-export function moveText(p: { w: number }, o: MoveOption): string {
-  const marks = [o.lines && `${o.lines} line${o.lines === 1 ? '' : 's'}`, o.xs && `${o.xs} X${o.xs === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+export function moveText(p: { w: number; h: number }, o: MoveOption): string {
+  const tile = (c: number) => `${columnName(c % p.w)}${Math.floor(c / p.w) + 1}`;
+  const marks = [o.lines && `${o.lines} line${o.lines === 1 ? '' : 's'}`, o.xs && `${o.xs} X${o.xs === 1 ? '' : 's'}`, o.area && `area of ${o.area} tiles`].filter(Boolean).join(', ');
   const pts = o.points ? ` (${o.points} point${o.points === 1 ? '' : 's'})` : '';
-  return `${ruleLabel(o.rule)} at ${columnName(o.cell % p.w)}${Math.floor(o.cell / p.w) + 1}: ${marks}${pts}`;
+  const at = o.edge === undefined ? tile(o.cell) : edgeCells(p, o.edge).map(tile).join('–');
+  return `${ruleLabel(o.rule)} at ${at}: ${marks}${pts}`;
 }

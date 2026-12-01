@@ -28,6 +28,9 @@ describe('nearEasiest, optionsText and moveText', () => {
     expect(optionsText(options)).toBe('3 moves: Continue, Corners ×2 (1 harder)');
   });
   it('names the tile as the grid coordinates do', () => {
-    expect(moveText({ w: 8 }, { ...o('bottlenecks', 1, 8 * 2 + 4), xs: 1 })).toBe('Bottlenecks at E3: 2 lines, 1 X (1 point)');
+    expect(moveText({ w: 8, h: 8 }, { ...o('continue', 1, 8 * 2 + 4), xs: 1 })).toBe('Continue at E3: 2 lines, 1 X (1 point)');
+    // An area rule's: the border it marks (horizontal edge 0: A1–B1; vertical 56 + 4: E1–E2).
+    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: 1, edge: 0, area: 12 })).toBe('Bottlenecks at A1–B1: 1 line, area of 12 tiles (1 point)');
+    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: 1, edge: 56 + 4, area: 5 })).toBe('Bottlenecks at E1–E2: 1 line, area of 5 tiles (1 point)');
   });
 });
