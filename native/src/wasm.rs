@@ -8,7 +8,11 @@
 //! most of (Magic's "Then maximize"). Reply: `CODE DIFFICULTY POINTS`, `none` (the seed makes no
 //! puzzle) or `error MESSAGE`. The same options as `ba oneshot` and `ba classic` with their
 //! defaults, so the same puzzles as those.
+//!
+//! Or `check CODE`: whether Magic can build on that board (`board::board_problem`, run before
+//! builds are offered). Reply: `ok` or `problem MESSAGE`.
 
+use crate::board::{board_problem, BUDGET};
 use crate::classic::{classic, ClassicOpts, Score};
 use crate::codec;
 use crate::difficulty::Difficulty;
@@ -58,6 +62,12 @@ pub unsafe extern "C" fn build(ptr: *const u8, len: usize) -> usize {
 
 fn run(req: &str) -> Result<String, String> {
     let words: Vec<&str> = req.split_whitespace().collect();
+    if let ["check", code] = words.as_slice() {
+        return Ok(match board_problem(&codec::decode(code)?, false, BUDGET) {
+            Some(problem) => format!("problem {problem}"),
+            None => "ok".into(),
+        });
+    }
     let [kind, target, place, seed, w, h, rest @ ..] = words.as_slice() else {
         return Err(format!("bad request: {req}"));
     };

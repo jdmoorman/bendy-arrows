@@ -20,8 +20,11 @@ export interface WasmBuild {
   prefer?: Criterion;
 }
 
-/** A build's puzzle (its code), or null if the seed makes none. */
-export type WasmBuilder = (b: WasmBuild) => { code: string; difficulty: Difficulty; points: number } | null;
+/**
+ * A build's puzzle (its code), or null if the seed makes none; `check`: why Magic can't build on
+ * a board (its code), or null if it can (native/src/board.rs).
+ */
+export type WasmBuilder = ((b: WasmBuild) => { code: string; difficulty: Difficulty; points: number } | null) & { check(code: string): string | null };
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -41,18 +44,28 @@ export async function wasmBuilder(source: BufferSource | Promise<Response>): Pro
   const x = instance.exports as unknown as Exports;
   const enc = new TextEncoder();
   const dec = new TextDecoder();
-  return (b) => {
-    const req = enc.encode([b.build, b.any ? 'any' : b.range ? b.range.join('-') : b.target, b.place, b.seed, b.w, b.h, b.fixed ?? '', b.prefer ? `max=${b.prefer}` : ''].filter((x) => x !== '').join(' '));
+  // One request and its reply (an error reply thrown).
+  const call = (words: (string | number)[]) => {
+    const req = enc.encode(words.filter((x) => x !== '').join(' '));
     const ptr = x.alloc(req.length);
     new Uint8Array(x.memory.buffer, ptr, req.length).set(req);
     const len = x.build(ptr, req.length);
     x.free(ptr, req.length);
     const out = dec.decode(new Uint8Array(x.memory.buffer, x.reply(), len));
-    if (out === 'none') return null;
     if (out.startsWith('error ')) throw new Error(out.slice(6));
+    return out;
+  };
+  const build = (b: WasmBuild) => {
+    const out = call([b.build, b.any ? 'any' : b.range ? b.range.join('-') : b.target, b.place, b.seed, b.w, b.h, b.fixed ?? '', b.prefer ? `max=${b.prefer}` : '']);
+    if (out === 'none') return null;
     const [code, difficulty, points] = out.split(' ');
     return { code, difficulty: difficulty as Difficulty, points: Number(points) };
   };
+  const check = (code: string) => {
+    const out = call(['check', code]);
+    return out === 'ok' ? null : out.slice('problem '.length);
+  };
+  return Object.assign(build, { check });
 }
 
 /** Compiled as it downloads, or (served without the wasm content type) once it has. */

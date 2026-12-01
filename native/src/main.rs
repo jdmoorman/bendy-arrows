@@ -2,7 +2,7 @@
 
 mod pool;
 
-use bendy_native::{classic, codec, difficulty, generator, logic, model, oneshot, pick, solver, strokes};
+use bendy_native::{board, classic, codec, difficulty, generator, logic, model, oneshot, pick, solver, strokes};
 
 use std::io::{BufRead, Write};
 
@@ -15,6 +15,8 @@ fn usage() -> ! {
     eprintln!(
         "usage: ba <command> [options]
 
+  check [codes…]       whether Magic can build on each board (the page's check before a build)
+      --budget N       solver steps over all the pairs of ends tried (default 10000000)
   rate [codes…]        rate puzzle codes (or one per line on stdin), as JSON lines:
                        solve status, difficulty points, journey, search metrics
   gen                  generate puzzles as generator.ts does (the editor's generator)
@@ -240,6 +242,17 @@ pub fn num(x: f64) -> String {
     } else {
         let s = format!("{:.6}", x);
         s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+/// Whether Magic can build on each board: `CODE<TAB>ok` or `CODE<TAB>PROBLEM`, with the time taken.
+fn cmd_check(a: &Args) {
+    let budget = a.get("budget").map_or(board::BUDGET, |s| s.parse().unwrap_or_else(|_| usage()));
+    for code in a.rest.iter().filter_map(|l| codec::code_in(l)) {
+        let p = codec::decode(code).unwrap_or_else(|e| panic!("{code}: {e}"));
+        let t = std::time::Instant::now();
+        let problem = board::board_problem(&p, false, budget);
+        println!("{code}\t{}\t{}ms", problem.unwrap_or("ok"), t.elapsed().as_millis());
     }
 }
 
@@ -687,6 +700,7 @@ fn main() {
     let a = Args::parse();
     match a.cmd.as_str() {
         "rate" => cmd_rate(&a),
+        "check" => cmd_check(&a),
         "gen" => cmd_gen(&a),
         "strokes" => cmd_strokes(&a),
         "tile-strokes" => cmd_tile_strokes(&a),

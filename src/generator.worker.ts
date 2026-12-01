@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import type { Place } from './build';
 import { wasmBuilder, type WasmBuilder } from './builder-wasm';
-import { boardProblem, criterionScore, hits, type Criterion } from './magic';
+import { criterionScore, hits, type Criterion } from './magic';
 import { decodePuzzle, encodePuzzle } from './codec';
 import { fillWalls, goalFailure, removableObstacles, simplifyPuzzle, type Difficulty, type GoalFailure, type SimplifyGoal } from './generator';
 import type { LogicOptions, RuleId } from './logic';
@@ -84,7 +84,7 @@ ctx.onmessage = async (ev: MessageEvent<GeneratorRequest>) => {
   try {
     const d = ev.data;
     if ('check' in d) {
-      ctx.postMessage({ type: 'checked', problem: boardProblem(decodePuzzle(d.check)) } satisfies GeneratorMessage);
+      ctx.postMessage({ type: 'checked', problem: (await loadNative()).check(d.check) } satisfies GeneratorMessage);
       return;
     }
     if ('fill' in d) {

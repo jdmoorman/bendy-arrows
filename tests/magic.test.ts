@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodePuzzle } from '../src/codec';
-import { boardProblem, criterionScore, scoreText, turnShare } from '../src/magic';
+import { criterionScore, scoreText, turnShare } from '../src/magic';
 import { createPuzzle, portEnd, portId } from '../src/model';
 
 describe('turnShare', () => {
@@ -26,22 +25,4 @@ describe('criterionScore', () => {
     expect(scoreText('straight', -50)).toBe('turns at 50% of tiles');
     expect(criterionScore(p, 'diverse')).toBeGreaterThanOrEqual(0);
   });
-});
-
-describe('boardProblem', () => {
-  it('refuses a board that already has a unique solution', () => {
-    const p = createPuzzle(3, 1);
-    p.endpoints = [portEnd(portId(p, 'left', 0)), portEnd(portId(p, 'right', 0))];
-    expect(boardProblem(p)).toBe('It already has a unique solution.');
-    // One end only: more than one path.
-    p.endpoints = p.endpoints.slice(0, 1);
-    expect(boardProblem(p)).toBeNull();
-  });
-
-  it('gives up within a few seconds on an open board whose ends the solver can’t settle', () => {
-    // 10×10, no ends: hundreds of pairs, nearly all past the solver's step limit (once 2 minutes).
-    const t = performance.now();
-    expect(boardProblem(decodePuzzle('BwlIhf2qVLwrAA'))).toBeNull();
-    expect(performance.now() - t).toBeLessThan(6000);
-  }, 20000);
 });

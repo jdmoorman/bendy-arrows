@@ -1,6 +1,7 @@
 //! Bendy Arrows' solver, rater and builders: the `ba` command line (main.rs) and, built for
 //! wasm32, the editor's Magic (wasm.rs).
 
+pub mod board;
 pub mod classic;
 pub mod codec;
 pub mod difficulty;

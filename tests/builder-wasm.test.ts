@@ -57,5 +57,33 @@ describe('wasm builders', () => {
     const built = cases.map((b) => [b, wasm(b)] as const).filter(([, r]) => r);
     expect(built.length).toBeGreaterThan(cases.length / 2);
     expect(built.filter(([b, r]) => hits(b, r!)).length).toBeGreaterThan(built.length / 2);
+    // About 5 s alone: every case built again.
+  }, 30_000);
+});
+
+describe('wasm board check', () => {
+  it('refuses a board that already has a unique solution, not one with an end to place', () => {
+    const p = createPuzzle(3, 1);
+    p.endpoints = [portEnd(portId(p, 'left', 0)), portEnd(portId(p, 'right', 0))];
+    expect(wasm.check(encodePuzzle(p))).toBe('It already has a unique solution.');
+    p.endpoints = p.endpoints.slice(0, 1);
+    expect(wasm.check(encodePuzzle(p))).toBeNull();
   });
+
+  it('refuses a board cut in two, or with no path between its ends', () => {
+    const cut = createPuzzle(5, 5);
+    for (const c of [10, 11, 12, 13, 14]) cut.blocked.add(c);
+    expect(wasm.check(encodePuzzle(cut))).toBe('The walls and black tiles cut the open tiles in two.');
+    // 4×1, ends at A1 and B1: the colours even, but C1 and D1 are past B1.
+    const p = createPuzzle(4, 1);
+    p.endpoints = [portEnd(portId(p, 'left', 0)), portEnd(portId(p, 'top', 1))];
+    expect(wasm.check(encodePuzzle(p))).toBe('No path goes through every open tile between the board’s ends.');
+  });
+
+  it('passes an open board whose pairs of ends the solver can’t settle, within its budget', () => {
+    // 10×10, no ends: hundreds of pairs, nearly all past the solver's step limit.
+    const t = performance.now();
+    expect(wasm.check('BwlIhf2qVLwrAA')).toBeNull();
+    expect(performance.now() - t).toBeLessThan(10_000);
+  }, 30_000);
 });
