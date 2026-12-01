@@ -654,16 +654,27 @@ export class EditorView {
       tip.append(head);
       if (s.options) {
         const list = document.createElement('ul');
-        // Five at most, then an ellipsis (six whole when that's all there are).
-        const shown = options.length > 6 ? options.slice(0, 5) : options;
-        for (const text of [...shown.map((o) => moveText(this.puzzle, o)), ...(shown.length < options.length ? ['…'] : [])]) {
+        for (const o of options) {
           const li = document.createElement('li');
-          li.textContent = text;
+          li.textContent = moveText(this.puzzle, o);
           list.append(li);
         }
         tip.append(list);
       }
       bar.append(tip);
+      // The list scrolls (the pointer can move onto it, or the wheel over the bar scrolls it); a
+      // tap on it isn't one on the bar.
+      tip.addEventListener('click', (ev) => ev.stopPropagation());
+      bar.addEventListener(
+        'wheel',
+        (ev) => {
+          const list = tip.querySelector('ul');
+          if (!list || ev.composedPath().includes(list) || list.scrollHeight <= list.clientHeight) return;
+          ev.preventDefault();
+          list.scrollTop += ev.deltaY;
+        },
+        { passive: false },
+      );
       bar.addEventListener('pointerenter', (ev) => {
         if (ev.pointerType !== 'mouse') return;
         const before = i ? found[i - 1] : null;
