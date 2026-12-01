@@ -2432,3 +2432,43 @@ img.icon {
   user-select: none;
   -webkit-user-select: none;
 }
+/* Suggest with the Ends tool: the placements giving one solution, hardest first. */
+.end-ranking-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.end-ranking-row {
+  display: grid;
+  grid-template-columns: 56px 1fr auto;
+  align-items: center;
+  gap: var(--gap);
+  padding: 6px 10px 6px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.end-ranking-row:hover {
+  border-color: var(--accent);
+}
+.end-ranking-row > svg {
+  width: 56px;
+  height: 56px;
+}
+.end-ranking-ends {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.end-ranking-pending {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+.end-ranking-row .rating-points {
+  font-size: 0.8rem;
+}

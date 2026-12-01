@@ -36,6 +36,7 @@ import { Storage } from './storage';
 import { tileFixesInBackground, type FixesRun } from './solver-client';
 import type { EndFix } from './solver';
 import { suggestInBackground } from './suggest-client';
+import { openEndRanking } from './end-ranking';
 import { removableInBackground, type Removable } from './generator-client';
 import type { GoalFailure, SimplifyGoal } from './generator';
 import { openMagicSheet, openNewPuzzleSheet, type NewPuzzleContext } from './new-puzzle-ui';
@@ -1287,7 +1288,7 @@ export class EditorView {
       this.endsSuggested = false;
       return this.cancelSuggest();
     }
-    if (this.tool === 'ends') return this.suggestEnds();
+    if (this.tool === 'ends') return this.rankEnds();
     if (this.tool !== 'walls' && this.tool !== 'tiles') return;
     const kind = this.tool === 'walls' ? 'wall' : 'tile';
     this.suggested = null;
@@ -1328,7 +1329,19 @@ export class EditorView {
       });
   }
 
-  /** Suggest with the Ends tool: mark every frame spot where a missing end gives a solution. */
+  /**
+   * Suggest with the Ends tool: every placement of the ends (a lone end kept) giving one
+   * solution, rated and listed hardest first, to pick one.
+   */
+  private rankEnds() {
+    openEndRanking(this.puzzle, {
+      mustUse: this.drawnPath,
+      newFirst: this.loneHead,
+      onPick: (ends) => this.edit((q) => ({ ...clonePuzzle(q), endpoints: ends })),
+    });
+  }
+
+  /** Mark every frame spot where a missing end gives a solution. */
   private suggestEnds() {
     if (!missingEnds(this.puzzle) || !this.endSuggester) return;
     this.endsSuggested = true;
@@ -1632,11 +1645,11 @@ export class EditorView {
       faint: !hp && this.faintLines.size ? this.faintLines : undefined,
     });
     this.oneShotBtn.setAttribute('aria-pressed', String(!!p.oneShot));
-    const canSuggest = this.tool === 'walls' || this.tool === 'tiles' || (this.tool === 'ends' && !!missingEnds(p));
+    const canSuggest = this.tool === 'walls' || this.tool === 'tiles' || this.tool === 'ends';
     this.suggestBtn.disabled = !canSuggest && !this.suggestRun;
     this.suggestBtn.title =
       this.tool === 'ends'
-        ? 'Suggest ends: mark every spot on the frame where a missing end gives a solution (tap again to stop)'
+        ? 'Suggest ends: every placement of the ends that gives one solution, rated and listed hardest first'
         : `Suggest ${this.tool === 'tiles' ? 'black tiles' : 'walls'}: the change (${this.tool === 'tiles' ? 'a tile or pair added, or a tile moved' : 'a wall added, taken away or moved'}) after which the puzzle scores the most difficulty points with the hints' rules (takes a moment; tap again to stop)`;
     this.suggestBtn.classList.toggle('busy', !!this.suggestRun);
     this.gridBtn.setAttribute('aria-pressed', String(this.gridEdit));
