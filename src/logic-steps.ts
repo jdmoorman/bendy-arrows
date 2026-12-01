@@ -158,15 +158,13 @@ export function optionsText(options: MoveOption[]): string {
 
 /**
  * A move in words, its tiles named as the grid coordinates label them: "Continue at E3: 2 lines,
- * 1 X (1 point)"; an area rule's by the border it marks first, "Checkerboard at D3–D4:
- * 1 line, area of 24 (4 points)".
+ * 1 X"; an area rule's by the border it marks first, "Checkerboard at D3–D4: 1 line, area of 24".
  */
 export function moveText(p: { w: number; h: number }, o: MoveOption): string {
   const tile = (c: number) => `${columnName(c % p.w)}${Math.floor(c / p.w) + 1}`;
   const n = (k: number, what: string) => k && `${k} ${what}${k === 1 ? '' : 's'}`;
   const marks = [n(o.lines.length, 'line'), n(o.xs.length, 'X'), o.area && `area of ${o.area}`].filter(Boolean).join(', ');
-  const pts = o.points ? ` (${o.points} point${o.points === 1 ? '' : 's'})` : '';
   const edge = o.lines[0] ?? o.xs[0];
   const at = isAreaRule(o.rule) && edge !== undefined ? edgeCells(p, edge).map(tile).join('–') : tile(o.cell);
-  return `${ruleLabel(o.rule)} at ${at}: ${marks}${pts}`;
+  return `${ruleLabel(o.rule)} at ${at}: ${marks}`;
 }

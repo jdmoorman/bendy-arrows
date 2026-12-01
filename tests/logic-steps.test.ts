@@ -28,9 +28,9 @@ describe('nearEasiest, optionsText and moveText', () => {
     expect(optionsText(options)).toBe('3 moves: Continue, Corners ×2 (1 harder)');
   });
   it('names a move by grid coordinates; an area move by the border it marks first', () => {
-    expect(moveText({ w: 8, h: 8 }, { ...o('continue', 1), cell: 8 * 2 + 4, xs: [9] })).toBe('Continue at E3: 2 lines, 1 X (1 point)');
+    expect(moveText({ w: 8, h: 8 }, { ...o('continue', 1), cell: 8 * 2 + 4, xs: [9] })).toBe('Continue at E3: 2 lines, 1 X');
     // Horizontal edge 0: A1–B1; vertical 56 + 4: E1–E2.
-    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: [0], area: 12 })).toBe('Bottlenecks at A1–B1: 1 line, area of 12 (1 point)');
-    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: [], xs: [56 + 4], area: 5 })).toBe('Bottlenecks at E1–E2: 1 X, area of 5 (1 point)');
+    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: [0], area: 12 })).toBe('Bottlenecks at A1–B1: 1 line, area of 12');
+    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: [], xs: [56 + 4], area: 5 })).toBe('Bottlenecks at E1–E2: 1 X, area of 5');
   });
 });
