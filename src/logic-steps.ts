@@ -1,5 +1,5 @@
 import { hintPoints } from './difficulty';
-import { applyStep, deductions, findHint, findStrokeHint, RULES, runLogic, runStroke, strokeFrom, TRIAL_RULE, trialPreview, type Contradiction, type Deduction, type LogicOptions, type LogicState, type RuleId } from './logic';
+import { applyStep, deductions, findHint, hintSorted, findStrokeHint, RULES, runLogic, runStroke, strokeFrom, TRIAL_RULE, trialPreview, type Contradiction, type Deduction, type LogicOptions, type LogicState, type RuleId } from './logic';
 import { edgeCells, isOneShot, type Puzzle } from './model';
 import { columnName } from './render';
 
@@ -92,19 +92,16 @@ export function logicStep(p: Puzzle, logic: LogicState, rules: RuleId[], opts: L
     // A one-shot's: from its stroke, the trial at its head (as its hints look).
     const base = stroke ? { segments: stroke.lines, xs: logic.xs } : logic;
     const head = stroke?.tiles[stroke.tiles.length - 1];
+    // In the order the hints would give them; the same marks by more than one rule, the first.
     const seen = new Map<string, MoveOption>();
-    for (const x of deductions(p, base, rules, head === undefined ? opts : { ...opts, focus: head })) {
+    for (const x of hintSorted(deductions(p, base, rules, head === undefined ? opts : { ...opts, focus: head }), rules)) {
       const k = marksKey(base, x);
-      const o = moveOf(p, base, x);
-      // The same marks by more than one rule: the cheapest.
-      const had = seen.get(k);
-      if (k !== '|' && (!had || o.points < had.points)) seen.set(k, o);
+      if (k !== '|' && !seen.has(k)) seen.set(k, moveOf(p, base, x));
     }
     // The step itself (a one-shot's may be X marks no single rule finds alone).
     const own = marksKey(base, d);
     if (!seen.has(own)) seen.set(own, moveOf(p, base, d));
-    const rank = (r: RuleId) => [...RULES, TRIAL_RULE].findIndex((x) => x.id === r);
-    options = [...seen.values()].sort((a, b) => a.points - b.points || rank(a.rule) - rank(b.rule) || a.cell - b.cell);
+    options = [...seen.values()];
   }
   return {
     kind: 'step',

@@ -1167,6 +1167,22 @@ function simplest(ds: Deduction[], order: RuleId[] = HINT_ORDER): Deduction | un
   return undefined;
 }
 
+/**
+ * Deductions in the order the hints would give them (with `rules`): the one `findHint` picks,
+ * then the one it would pick from the rest, and so on.
+ */
+export function hintSorted(ds: Deduction[], rules: Iterable<RuleId> = HINT_ORDER): Deduction[] {
+  const allowed = new Set(rules);
+  const order = HINT_ORDER_ALL.filter((r) => allowed.has(r));
+  const rest = [...ds];
+  const out: Deduction[] = [];
+  for (let d = simplest(rest, order); d; d = simplest(rest, order)) {
+    out.push(d);
+    rest.splice(rest.indexOf(d), 1);
+  }
+  return [...out, ...rest];
+}
+
 const DIR_NAMES = (p: Puzzle, cell: number, e: number): string => {
   const [a, b] = edgeCells(p, e);
   const other = a === cell ? b : a;

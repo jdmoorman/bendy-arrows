@@ -4,7 +4,7 @@ import { logicStep, moveText, nearEasiest, optionsText } from '../src/logic-step
 import { createPuzzle, portEnd, portId } from '../src/model';
 
 describe('logicStep with options', () => {
-  it('lists every move the rules find, cheapest first, the step among them', () => {
+  it("lists every move the rules find, in the hints' order (the step's first)", () => {
     const p = createPuzzle(4, 4);
     p.endpoints = [portEnd(portId(p, 'top', 0)), portEnd(portId(p, 'bottom', 3))];
     const step = logicStep(p, { segments: new Set(), xs: new Set() }, HINT_ORDER, {}, true);
@@ -12,8 +12,9 @@ describe('logicStep with options', () => {
     if (step.kind !== 'step') return;
     const options = step.options!;
     expect(options.length).toBeGreaterThan(0);
-    expect(options.some((o) => o.rule === step.rule)).toBe(true);
-    for (let i = 1; i < options.length; i++) expect(options[i].points).toBeGreaterThanOrEqual(options[i - 1].points);
+    // In the hints' order: the step's own move first.
+    expect(options[0].rule).toBe(step.rule);
+    expect(options[0].lines.length + options[0].xs.length).toBe(step.fresh.length);
     // Without asking, none.
     const plain = logicStep(p, { segments: new Set(), xs: new Set() }, HINT_ORDER, {});
     expect(plain.kind === 'step' && plain.options).toBeFalsy();
