@@ -56,7 +56,10 @@ export interface BuildRequest {
   fixed?: string;
   /** Generated black tiles may go beside fixed obstacles. */
   blackNear?: boolean;
-  /** Score builds that hit the aim by this, to keep the best (generator-client.ts). */
+  /**
+   * Make the most of this as the builds go (each step's placement), and score builds that hit
+   * the aim by it, to keep the best (generator-client.ts).
+   */
   maximize?: Criterion;
   seed: number;
 }
@@ -78,10 +81,10 @@ async function build(d: BuildRequest): Promise<GeneratorMessage> {
 
 async function buildOne(d: BuildRequest): Promise<{ code: string; difficulty: Difficulty; points: number } | null> {
   const wasm = d.blackNear ? null : await loadNative();
-  if (wasm) return wasm(d);
+  if (wasm) return wasm({ ...d, prefer: d.maximize });
   // The editor checks `fixed` first ({ check }).
   const template = d.fixed ? decodePuzzle(d.fixed) : null;
-  const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, range: d.range, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined, ends: template?.endpoints };
+  const o = { w: template?.w ?? d.w, h: template?.h ?? d.h, target: d.target, range: d.range, place: d.place, fixed: template ? fixedOf(template, d.blackNear) : undefined, ends: template?.endpoints, prefer: d.maximize };
   const r = (d.build === 'oneshot' ? buildOneShot : buildClassic)(o, d.seed);
   return r && { code: encodePuzzle(r.puzzle), difficulty: r.difficulty, points: r.points };
 }

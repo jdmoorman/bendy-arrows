@@ -4,6 +4,7 @@
 pub mod classic;
 pub mod codec;
 pub mod difficulty;
+pub mod prefer;
 pub mod generator;
 pub mod logic;
 pub mod model;

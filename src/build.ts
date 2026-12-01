@@ -8,7 +8,9 @@
  */
 import { difficultyOf, difficultyPoints, hintRun, type Difficulty, type HintCount } from './difficulty';
 import { portFor, seededRandom } from './generator';
+import { choose, preferScore, NEAR, tally } from './prefer';
 import { strokeFrom, type LogicState } from './logic';
+import type { Criterion } from './magic';
 import {
   cellCount,
   cellEdges,
@@ -261,6 +263,8 @@ export interface BuildOptions {
    * rest as it would.
    */
   ends?: End[];
+  /** What else each step makes the most of (see prefer.ts's `choose`). */
+  prefer?: Criterion;
 }
 
 /**
@@ -316,12 +320,13 @@ export function buildOneShot(o: BuildOptions, seed: number): BuildResult | null 
 }
 
 /** The hints from the start until they stop: how far they got and the stroke's tiles. */
-function strokeRun(p: Puzzle): { st: LogicState; points: number; tiles: number[] } {
-  const r = hintRun(p);
-  return { st: r.state, points: r.count.points, tiles: strokeFrom(p, r.state.segments).tiles };
+function strokeRun(p: Puzzle): { st: LogicState; points: number; tiles: number[]; uses: number[] } {
+  const t = tally();
+  const r = hintRun(p, undefined, {}, t.seen);
+  return { st: r.state, points: r.count.points, tiles: strokeFrom(p, r.state.segments).tiles, uses: t.uses };
 }
 
-type Cand = { q: Puzzle; st: LogicState; points: number; tiles: number[]; off: number };
+type Cand = { q: Puzzle; st: LogicState; points: number; tiles: number[]; uses: number[]; off: number; prefer: number };
 
 function whole(o: BuildOptions, rand: Rng, p: Puzzle, total: number): BuildResult | null {
   const n = cellCount(p);
@@ -365,11 +370,19 @@ function whole(o: BuildOptions, rand: Rng, p: Puzzle, total: number): BuildResul
       if (r.tiles.length <= tiles.length) return null;
       // The target taken in proportion to the stroke drawn.
       const share = (total * r.tiles.length) / (cellCount(q) - q.blocked.size);
-      return { q, ...r, off: Math.abs(r.points - share) };
+      return { q, ...r, off: Math.abs(r.points - share), prefer: o.prefer ? preferScore(o.prefer, q, r.uses, r.st) : 0 };
     };
     let best: Cand | null = null;
+    // With a preference, every placement rated, until NEAR of them are near the aim.
+    const rated: Cand[] = [];
+    let nears = 0;
     const consider = (cand: Cand | null): boolean => {
       if (!cand) return false;
+      if (o.prefer) {
+        rated.push(cand);
+        if (cand.off <= 0.5) nears++;
+        return nears >= NEAR;
+      }
       if (!best || cand.off < best.off) best = cand;
       return cand.off <= 0.5;
     };
@@ -399,12 +412,16 @@ function whole(o: BuildOptions, rand: Rng, p: Puzzle, total: number): BuildResul
         if (consider(cand)) break;
       }
     }
+    if (o.prefer) {
+      const i = choose(rated.map((r) => [r.off, r.prefer]), false);
+      best = i === null ? null : rated[i];
+    }
     const b = best as Cand | null;
     if (!b) {
       return null;
     }
     p = b.q;
-    at = { st: b.st, points: b.points, tiles: b.tiles };
+    at = { st: b.st, points: b.points, tiles: b.tiles, uses: b.uses };
   }
   const hc = difficultyPoints(p);
   if (hc.stuck || at.tiles.length !== n - p.blocked.size) {
@@ -415,10 +432,10 @@ function whole(o: BuildOptions, rand: Rng, p: Puzzle, total: number): BuildResul
 
 /**
  * A classic puzzle built up hint by hint (`ba classic` with its defaults): both ends on the
- * frame, of the colours a path needs. With walls, each step takes the clue gaining the most
- * points per line gained (of 30 that draw further), then walls are moved until the points are in
- * the target's band; with black tiles only, the clue whose points come nearest the target's share
- * for the lines drawn. Null if this seed doesn't make one.
+ * frame, of the colours a path needs. Aiming at hard or more with walls, each step takes the clue
+ * gaining the most points per line gained (of 30 that draw further); otherwise the clue whose
+ * points come nearest the target's share for the lines drawn. With walls, walls are then moved
+ * until the points are in the target's band. Null if this seed doesn't make one.
  */
 export function buildClassic(o: BuildOptions, seed: number): BuildResult | null {
   const rand = new Rng(seed);
@@ -428,7 +445,9 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
   const n = cellCount(p);
   const [lo, hi] = o.range ?? band(o.target);
   const total = aimsTop(o) ? hi : lo + rand.below(hi - lo + 1);
-  const max = o.place !== 'black';
+  // With walls, hard and up build at full strength; easier, nearest the target's share (both
+  // then tune the walls).
+  const max = o.place !== 'black' && aimsTop(o);
   // The ends: two open tiles on the frame, (light open tiles - dark ones) + 1 of them light.
   const light = lightOf(p);
   const want = lightEnds(p);
@@ -470,7 +489,7 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
     const need = ends.filter(lightOf(p)).length - 1;
     const balanced = (changes: Change[]) => balance + blackTilt(p, changes) === need;
     const cur = p;
-    const tryChanges = (changes: Change[]): { q: Puzzle; hc: HintCount & { lines: number }; st: LogicState; off: number } | null => {
+    const tryChanges = (changes: Change[]): { q: Puzzle; hc: HintCount & { lines: number }; st: LogicState; off: number; prefer: number } | null => {
       const q = clonePuzzle(cur);
       for (const c of changes) {
         if ('black' in c) {
@@ -484,7 +503,8 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
         }
       }
       if (!alive(q, st)) return null;
-      const r = hintRun(q);
+      const t = tally();
+      const r = hintRun(q, undefined, {}, t.seen);
       if (r.count.stuck && r.state.segments.size <= st.segments.size) return null;
       const lines = r.state.segments.size;
       let off: number;
@@ -493,12 +513,20 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
         const f = r.count.stuck ? lines / full : 1;
         off = Math.abs(r.count.points - total * f);
       } else off = -(r.count.points - hc.points) / (lines - st.segments.size);
-      return { q, hc: r.count, st: r.state, off };
+      return { q, hc: r.count, st: r.state, off, prefer: o.prefer ? preferScore(o.prefer, q, t.uses, r.state) : 0 };
     };
     type C = NonNullable<ReturnType<typeof tryChanges>>;
     let best: C | null = null;
+    // With a preference, every placement rated, until NEAR of them are near the aim.
+    const rated: C[] = [];
+    let nears = 0;
     const consider = (cand: C | null): boolean => {
       if (!cand) return false;
+      if (o.prefer) {
+        rated.push(cand);
+        if (!max && cand.off <= 0.5) nears++;
+        return nears >= NEAR;
+      }
       if (!best || cand.off < best.off) best = cand;
       return !max && cand.off <= 0.5;
     };
@@ -517,7 +545,7 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
     // Pairs: a black tile only goes on with another (or a wall) to keep the colours balanced,
     // so those compete with the single clues; any pair when no single one draws further.
     if (!hit && singles.length >= 2) {
-      const any = best === null;
+      const any = best === null && !rated.length;
       const pairs: [number, number][] = [];
       for (let i = 0; i < singles.length; i++)
         for (let j = i + 1; j < singles.length; j++) if ((any || 'black' in singles[i] || 'black' in singles[j]) && balanced([singles[i], singles[j]])) pairs.push([i, j]);
@@ -530,6 +558,10 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
         if (consider(cand)) break;
       }
     }
+    if (o.prefer) {
+      const i = choose(rated.map((r) => [r.off, r.prefer]), max);
+      best = i === null ? null : rated[i];
+    }
     const got = best as C | null;
     if (!got) {
       return null;
@@ -539,7 +571,7 @@ export function buildClassic(o: BuildOptions, seed: number): BuildResult | null 
     st = got.st;
   }
   if (hc.stuck) return null;
-  if (max) ({ p, hc } = tune(p, hc, st, [lo, hi], keep, 300, rand));
+  if (o.place !== 'black') ({ p, hc } = tune(p, hc, st, [lo, hi], keep, 300, rand));
   return { puzzle: p, points: hc.points, difficulty: difficultyOf(hc) };
 }
 

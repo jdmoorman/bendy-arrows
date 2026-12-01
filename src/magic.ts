@@ -24,12 +24,12 @@ export function hits(aim: Aim, b: { difficulty: Difficulty; points: number }): b
 }
 
 /**
- * What else Magic can make the most of among builds that hit the aim: the fewest obstacles or
- * the most black tiles; the most hints by one of the rules worth points (Checkerboard
+ * What else Magic can make the most of among builds that hit the aim: the fewest obstacles; the
+ * most hints by one of the rules worth points (Checkerboard
  * split by the lines a step draws: one, or two or more), or the most such rules used; the
  * solution turning at the most or the fewest of its tiles.
  */
-export type Criterion = 'sparse' | 'black' | RuleCriterion | 'diverse' | 'bendy' | 'straight';
+export type Criterion = 'sparse' | RuleCriterion | 'diverse' | 'bendy' | 'straight';
 /** The rules worth points, Checkerboard split in two. */
 type RuleCriterion = 'noSeal' | 'bottlenecks' | 'loopDodge' | 'balance1' | 'balance2' | 'trial';
 const RULE_CRITERIA: RuleCriterion[] = ['noSeal', 'bottlenecks', 'loopDodge', 'balance1', 'balance2', 'trial'];
@@ -40,7 +40,6 @@ const ruleShow = (label: string) => (n: number) => `${label} ×${n}`;
 /** Each criterion: its choice in the picker, and a score (higher better) as the status shows it. */
 export const CRITERIA: { id: Criterion; pick: string; show(score: number): string; oneShotOnly?: boolean }[] = [
   { id: 'sparse', pick: 'Sparsity (fewest obstacles)', show: (n) => plural(-n, 'obstacle') },
-  { id: 'black', pick: 'Most black tiles', show: (n) => plural(n, 'black tile') },
   { id: 'diverse', pick: 'Most different rules', show: (n) => plural(n, 'rule') },
   { id: 'bendy', pick: 'Bendiest solution', show: (n) => `turns at ${n}% of tiles` },
   { id: 'straight', pick: 'Straightest solution', show: (n) => `turns at ${-n}% of tiles` },
@@ -61,7 +60,6 @@ function ruleOf(d: Deduction): RuleCriterion | null {
 /** A puzzle's score for a criterion, higher better. */
 export function criterionScore(p: Puzzle, c: Criterion): number {
   if (c === 'sparse') return -(p.walls.size + p.blocked.size);
-  if (c === 'black') return p.blocked.size;
   if (c === 'bendy' || c === 'straight') {
     const turns = turnShare(p);
     return c === 'bendy' ? turns : -turns;

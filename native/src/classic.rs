@@ -6,6 +6,7 @@
 
 use crate::difficulty::{difficulty_of, hint_run, Difficulty, HintCount};
 use crate::generator::{port_for, Rng};
+use crate::prefer::{self, Prefer, NEAR};
 use crate::logic::{LogicState, Opts};
 use crate::model::{OSet, Puzzle};
 use crate::oneshot::{aim_band, alive, black_ok, even_colours, light_ends, ports_at, Fixed, Place};
@@ -36,6 +37,8 @@ pub struct ClassicOpts {
     pub fixed: Option<Fixed>,
     /// Ends to keep (ports): both, or the first with the other picked.
     pub ends: Vec<usize>,
+    /// What else each step makes the most of (see `prefer::choose`).
+    pub prefer: Option<Prefer>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -185,7 +188,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         };
         // The board after changes, rated until the hints stop, and how far its points are off
         // the target's share; None if the hints draw no further.
-        let try_changes = |changes: &[Change]| -> Option<(Puzzle, HintCount, LogicState, f64)> {
+        let try_changes = |changes: &[Change]| -> Option<(Puzzle, HintCount, LogicState, f64, f64)> {
             let mut q = p.clone();
             for &c in changes {
                 match c {
@@ -217,12 +220,22 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
                     Score::Marginal => (q_hc.points as f64 - hc.points as f64) / (lines - st.segs.len() as f64),
                 }
             };
-            Some((q, q_hc, q_st, off))
+            let prefer = o.prefer.map_or(0.0, |l| prefer::score(l, &q, &q_hc.uses, &q_st));
+            Some((q, q_hc, q_st, off, prefer))
         };
-        let mut best: Option<(Puzzle, HintCount, LogicState, f64)> = None;
-        let consider = |cand: Option<(Puzzle, HintCount, LogicState, f64)>, best: &mut Option<(Puzzle, HintCount, LogicState, f64)>| -> bool {
+        // With a preference, every placement rated, until NEAR of them are near the aim.
+        type Cand = (Puzzle, HintCount, LogicState, f64, f64);
+        let mut best: Option<Cand> = None;
+        let mut rated: Vec<Cand> = vec![];
+        let mut nears = 0;
+        let consider = |cand: Option<Cand>, best: &mut Option<Cand>, rated: &mut Vec<Cand>, nears: &mut usize| -> bool {
             let Some(cand) = cand else { return false };
             let near = !o.max && cand.3 <= 0.5;
+            if o.prefer.is_some() {
+                rated.push(cand);
+                *nears += near as usize;
+                return *nears >= NEAR;
+            }
             if best.as_ref().map_or(true, |b| cand.3 < b.3) {
                 *best = Some(cand);
             }
@@ -233,7 +246,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         for &s in singles.iter().filter(|&&s| balanced(&[s])) {
             let cand = try_changes(&[s]);
             found += cand.is_some() as usize;
-            if consider(cand, &mut best) {
+            if consider(cand, &mut best, &mut rated, &mut nears) {
                 hit = true;
                 break;
             }
@@ -245,7 +258,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         // balanced, so those compete with the single clues; any pair when no single one draws
         // further.
         if !hit && singles.len() >= 2 {
-            let any = best.is_none();
+            let any = best.is_none() && rated.is_empty();
             let mut pairs: Vec<(usize, usize)> = vec![];
             for i in 0..singles.len() {
                 for j in i + 1..singles.len() {
@@ -265,12 +278,16 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
                 if cand.is_some() {
                     left -= 1;
                 }
-                if consider(cand, &mut best) {
+                if consider(cand, &mut best, &mut rated, &mut nears) {
                     break;
                 }
             }
         }
-        let Some((q, q_hc, q_st, _)) = best else {
+        if o.prefer.is_some() {
+            let offs: Vec<(f64, f64)> = rated.iter().map(|r| (r.3, r.4)).collect();
+            best = prefer::choose(&offs, o.max).map(|i| rated.swap_remove(i));
+        }
+        let Some((q, q_hc, q_st, _, _)) = best else {
             why(seed, &format!("no placement at {} lines, {} points", st.segs.len(), hc.points));
             return None;
         };
@@ -284,7 +301,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         return None;
     }
     why(seed, &format!("built {} ends {:?}", crate::codec::encode(&p, 0), p.endpoints));
-    if o.max && matches!(o.place, Place::Walls | Place::Both) {
+    if matches!(o.place, Place::Walls | Place::Both) {
         (p, hc) = tune(p, hc, st, (lo, hi), &keep, o.move_budget, &mut rand, seed);
     }
     Some(ClassicResult { points: hc.points, tier: difficulty_of(&hc), puzzle: p })

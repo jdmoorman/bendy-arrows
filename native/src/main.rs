@@ -6,6 +6,11 @@ use bendy_native::{classic, codec, difficulty, generator, logic, model, oneshot,
 
 use std::io::{BufRead, Write};
 
+/// `--maximize`'s criterion, if given.
+fn prefer_of(a: &Args) -> Option<bendy_native::prefer::Prefer> {
+    a.get("maximize").map(|s| bendy_native::prefer::Prefer::parse(s).unwrap_or_else(|| usage()))
+}
+
 fn usage() -> ! {
     eprintln!(
         "usage: ba <command> [options]
@@ -38,6 +43,8 @@ fn usage() -> ! {
                        (default top for hard and very hard, random otherwise)
       --overshoot X    aim X times the target at the start, easing to it by the end (default 1)
       --pair-budget N  pairs tried each step until N let the stroke draw further (default 25)
+      --maximize C     each step, of placements near the aim, the one making the most of Magic's
+                       criterion C (sparse, diverse, bendy, straight, noSeal, ...)
       --marginal       with walls (--place walls|both): each step the placement gaining the most
                        points per tile gained, then walls taken off, put on or moved until the
                        points are in the band
@@ -61,11 +68,12 @@ fn usage() -> ! {
       --aim top|random as oneshot
       --overshoot X    as oneshot (default 1)
       --pair-budget N  pairs tried when no single clue draws further (default 25)
+      --maximize C     as for oneshot
       --build share|max  share: each clue nearest the target's share of points (default
-                       with black tiles only);
-                       max: the dearest of --sample N clues that draw further (default 30),
-                       then walls taken off, put on or moved until it's in the band (default
-                       with walls)
+                       with black tiles only, or below hard);
+                       max: the dearest of --sample N clues that draw further (default 30)
+                       (default with walls aiming at hard or more); either way, with walls,
+                       walls are then taken off, put on or moved until it's in the band
       --score total|density|marginal  max: what to take the most of: the board's points, points
                        per line drawn, or points gained per line gained (default marginal with
                        walls, which tuning needs, else total)
@@ -467,7 +475,7 @@ fn cmd_oneshot(a: &Args) {
         eprintln!("--marginal needs walls to tune: --place walls or both");
         std::process::exit(2);
     }
-    let o = OneOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a) };
+    let o = OneOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a) };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = one_shot(&o, seed)?;
@@ -584,10 +592,10 @@ fn cmd_classic(a: &Args) {
         std::process::exit(2);
     }
     let o = ClassicOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())),
-        max: match a.get("build").unwrap_or(if walls { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
+        max: match a.get("build").unwrap_or(if walls && aim_top { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
         score: match a.get("score").unwrap_or(if walls { "marginal" } else { "total" }) { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),
-        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a) };
+        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a) };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = classic(&o, seed)?;

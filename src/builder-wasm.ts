@@ -1,5 +1,6 @@
 import type { Place } from './build';
 import type { Difficulty } from './difficulty';
+import type { Criterion } from './magic';
 
 /** What a build asks for: as build.ts's builders with their defaults. */
 export interface WasmBuild {
@@ -13,6 +14,8 @@ export interface WasmBuild {
   seed: number;
   /** The board to build on (a code): its walls, black tiles and ends stay. */
   fixed?: string;
+  /** What else each step makes the most of (Magic's "Then maximize"). */
+  prefer?: Criterion;
 }
 
 /** A build's puzzle (its code), or null if the seed makes none. */
@@ -37,7 +40,7 @@ export async function wasmBuilder(source: BufferSource | Promise<Response>): Pro
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   return (b) => {
-    const req = enc.encode([b.build, b.range ? b.range.join('-') : b.target, b.place, b.seed, b.w, b.h, b.fixed ?? ''].join(' ').trim());
+    const req = enc.encode([b.build, b.range ? b.range.join('-') : b.target, b.place, b.seed, b.w, b.h, b.fixed ?? '', b.prefer ? `max=${b.prefer}` : ''].filter((x) => x !== '').join(' '));
     const ptr = x.alloc(req.length);
     new Uint8Array(x.memory.buffer, ptr, req.length).set(req);
     const len = x.build(ptr, req.length);

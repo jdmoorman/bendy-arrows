@@ -2,15 +2,16 @@
 //! exports, no bindings: the page writes a request into memory from `alloc`, calls `build`, and
 //! reads the reply (its length returned, at `reply`).
 //!
-//! Request: `oneshot|classic TARGET PLACE SEED W H [CODE]`, with TARGET a difficulty or a
-//! points range `LO-HI`, CODE the board to build on (its
-//! walls and black tiles stay, and its ends). Reply: `CODE DIFFICULTY POINTS`, `none` (the seed
+//! Request: `oneshot|classic TARGET PLACE SEED W H [CODE] [max=CRITERION]`, with TARGET a
+//! difficulty or a points range `LO-HI`, CODE the board to build on (its walls and black tiles
+//! stay, and its ends), CRITERION what each step makes the most of (Magic's "Then maximize"). Reply: `CODE DIFFICULTY POINTS`, `none` (the seed
 //! makes no puzzle) or `error MESSAGE`. The same options as `ba oneshot` and `ba classic` with
 //! their defaults, so the same puzzles as build.ts.
 
 use crate::classic::{classic, ClassicOpts, Score};
 use crate::codec;
 use crate::difficulty::Difficulty;
+use crate::prefer::Prefer;
 use crate::oneshot::{aims_top, one_shot, parse_range, Fixed, OneOpts, Place};
 use std::cell::RefCell;
 
@@ -73,7 +74,11 @@ fn run(req: &str) -> Result<String, String> {
     };
     let num = |s: &str| s.parse::<u64>().map_err(|_| format!("bad number: {s}"));
     let seed = num(seed)?;
-    let template = match rest.first() {
+    let prefer = match rest.iter().find_map(|w| w.strip_prefix("max=")) {
+        Some(c) => Some(Prefer::parse(c).ok_or("bad criterion")?),
+        None => None,
+    };
+    let template = match rest.iter().find(|w| !w.starts_with("max=")) {
         Some(code) => Some(codec::decode(code)?),
         None => None,
     };
@@ -84,10 +89,12 @@ fn run(req: &str) -> Result<String, String> {
     let fixed = template.as_ref().map(|p| Fixed::new(p, false));
     let ends = template.map(|p| p.endpoints).unwrap_or_default();
     let aim_top = aims_top(target, range);
-    let walls = matches!(place, Place::Walls | Place::Both);
+    // With walls, hard and up build at full strength; easier, nearest the target's share (both
+    // then tune the walls).
+    let max = aim_top && matches!(place, Place::Walls | Place::Both);
     let built = match *kind {
         "oneshot" => one_shot(
-            &OneOpts { w, h, target, range, place, aim_top, overshoot: 1.0, cap: false, marginal: false, move_budget: 300, pair_budget: 25, fixed, ends },
+            &OneOpts { w, h, target, range, place, aim_top, overshoot: 1.0, cap: false, marginal: false, move_budget: 300, pair_budget: 25, fixed, ends, prefer },
             seed,
         )
         .map(|r| (r.puzzle, r.tier, r.points)),
@@ -101,12 +108,13 @@ fn run(req: &str) -> Result<String, String> {
                 aim_top,
                 overshoot: 1.0,
                 pair_budget: 25,
-                max: walls,
+                max,
                 sample: 30,
-                score: if walls { Score::Marginal } else { Score::Total },
+                score: if max { Score::Marginal } else { Score::Total },
                 move_budget: 300,
                 fixed,
                 ends,
+                prefer,
             },
             seed,
         )

@@ -6,6 +6,7 @@
 use crate::classic::tune;
 use crate::difficulty::{difficulty_of, difficulty_points, hint_points, hint_run, Difficulty};
 use crate::generator::{port_for, Rng};
+use crate::prefer::{self, Prefer, NEAR};
 use crate::logic::{find_stroke_hint, stroke_from, Hint, LogicState, Opts, Rule, STROKE_HINT_ORDER};
 use crate::model::{OSet, Puzzle, Side};
 use crate::solver::{solve, SolveOpts, Status};
@@ -142,6 +143,8 @@ pub struct OneOpts {
     pub fixed: Option<Fixed>,
     /// Ends to keep (ports, tail first): both, or the tail with the exit picked.
     pub ends: Vec<usize>,
+    /// What else each step makes the most of (see `prefer::choose`).
+    pub prefer: Option<Prefer>,
 }
 
 pub struct OneResult {
@@ -222,6 +225,8 @@ impl Change {
 struct Progress {
     st: LogicState,
     points: u32,
+    /// Hints by the rules worth points (see `prefer::rule_slot`).
+    uses: [u32; 6],
 }
 
 /// The next hint along the stroke, as `difficulty_points` takes it (the cheap rules first).
@@ -250,7 +255,11 @@ fn take(p: &Puzzle, at: &Progress) -> Option<(Progress, u32)> {
         xs.insert(e);
     }
     let pts = hint_points(&d);
-    Some((Progress { st: LogicState { segs, xs }, points: at.points + pts }, pts))
+    let mut uses = at.uses;
+    if let Some(i) = prefer::rule_slot(&d) {
+        uses[i] += 1;
+    }
+    Some((Progress { st: LogicState { segs, xs }, points: at.points + pts, uses }, pts))
 }
 
 /// Whether the board still has a full stroke through the lines drawn (and not across an X).
@@ -394,7 +403,7 @@ pub fn one_shot(o: &OneOpts, seed: u64) -> Option<OneResult> {
 
 /// The hints from the start until they stop: how far they got and the stroke's tiles.
 fn run(p: &Puzzle) -> (Progress, Vec<usize>) {
-    let mut at = Progress { st: LogicState::default(), points: 0 };
+    let mut at = Progress { st: LogicState::default(), points: 0, uses: [0; 6] };
     for _ in 0..=4 * p.edge_count() {
         match take(p, &at) {
             Some((x, _)) => at = x,
@@ -479,7 +488,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
             total as f64 * (o.overshoot - (o.overshoot - 1.0) * f) * f
         };
         // The board after changes, rated until stuck; None if it draws no further.
-        let try_changes = |changes: &[Change]| -> Option<(Puzzle, Progress, Vec<usize>, f64)> {
+        let try_changes = |changes: &[Change]| -> Option<(Puzzle, Progress, Vec<usize>, f64, f64)> {
             let k = if changes.len() == 1 { 0 } else { 3 };
             bump(k);
             *last.borrow_mut() = changes.to_vec();
@@ -514,12 +523,22 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
                 (prog.points as f64 - share).abs()
             };
             stage.set((3, off));
-            Some((q, prog, q_tiles, off))
+            let prefer = o.prefer.map_or(0.0, |l| prefer::score(l, &q, &prog.uses, &prog.st));
+            Some((q, prog, q_tiles, off, prefer))
         };
-        let mut best: Option<(Puzzle, Progress, Vec<usize>, f64)> = None;
-        let consider = |cand: Option<(Puzzle, Progress, Vec<usize>, f64)>, best: &mut Option<(Puzzle, Progress, Vec<usize>, f64)>| -> bool {
+        // With a preference, every placement rated, until NEAR of them are near the aim.
+        type Cand = (Puzzle, Progress, Vec<usize>, f64, f64);
+        let mut best: Option<Cand> = None;
+        let mut rated: Vec<Cand> = vec![];
+        let mut nears = 0;
+        let consider = |cand: Option<Cand>, best: &mut Option<Cand>, rated: &mut Vec<Cand>, nears: &mut usize| -> bool {
             let Some(cand) = cand else { return false };
             let near = !o.marginal && cand.3 <= 0.5;
+            if o.prefer.is_some() {
+                rated.push(cand);
+                *nears += near as usize;
+                return *nears >= NEAR;
+            }
             if best.as_ref().map_or(true, |b| cand.3 < b.3) {
                 *best = Some(cand);
                 *chosen.borrow_mut() = last.borrow().clone();
@@ -528,7 +547,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
         };
         let mut hit = false;
         for &s in &singles_ok {
-            if consider(try_changes(&[s]), &mut best) {
+            if consider(try_changes(&[s]), &mut best, &mut rated, &mut nears) {
                 hit = true;
                 break;
             }
@@ -558,7 +577,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
                     break;
                 }
                 let had = best.as_ref().map(|b| b.3);
-                let near = consider(try_changes(&[singles[i], singles[j]]), &mut best);
+                let near = consider(try_changes(&[singles[i], singles[j]]), &mut best, &mut rated, &mut nears);
                 if stats {
                     let (st, off) = stage.get();
                     let (a, b) = (singles[i].cell(&p, head), singles[j].cell(&p, head));
@@ -598,7 +617,11 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
                 if best.is_some() { cells(&chosen.borrow()) } else { String::new() }, log.join(",")
             );
         }
-        let Some((q, prog, q_tiles, _)) = best else {
+        if o.prefer.is_some() {
+            let offs: Vec<(f64, f64)> = rated.iter().map(|r| (r.3, r.4)).collect();
+            best = prefer::choose(&offs, o.marginal).map(|i| rated.swap_remove(i));
+        }
+        let Some((q, prog, q_tiles, _, _)) = best else {
             why(seed, &format!("no placement at {} of {} tiles, {} points", tiles.len(), open, at.points));
             return None;
         };
@@ -627,7 +650,7 @@ fn whole(o: &OneOpts, seed: u64, mut rand: Rng, mut p: Puzzle, total: u32) -> Op
 /// Where a one-shot's points are spent: for each hint that costs points, the tiles the stroke
 /// had drawn before it, its rule and its points; and the open tiles.
 pub fn spending(p: &Puzzle) -> (Vec<(usize, Rule, u32)>, usize) {
-    let mut at = Progress { st: LogicState::default(), points: 0 };
+    let mut at = Progress { st: LogicState::default(), points: 0, uses: [0; 6] };
     let mut out = vec![];
     for _ in 0..=4 * p.edge_count() {
         let (tiles, _) = stroke_from(p, &at.st.segs);

@@ -16,15 +16,13 @@ describe('turnShare', () => {
 });
 
 describe('criterionScore', () => {
-  it('counts black tiles, obstacles, and straight as minus bendy', () => {
+  it('counts obstacles, and straight as minus bendy', () => {
     const p = createPuzzle(1, 2);
     p.endpoints = [portEnd(portId(p, 'top', 0)), portEnd(portId(p, 'right', 1))];
-    expect(criterionScore(p, 'black')).toBe(0);
     expect(criterionScore(p, 'sparse')).toBe(-0);
     expect(criterionScore(p, 'bendy')).toBe(50);
     expect(criterionScore(p, 'straight')).toBe(-50);
     expect(scoreText('straight', -50)).toBe('turns at 50% of tiles');
-    expect(scoreText('black', 1)).toBe('1 black tile');
     expect(criterionScore(p, 'diverse')).toBeGreaterThanOrEqual(0);
   });
 });

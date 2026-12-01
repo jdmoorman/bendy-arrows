@@ -36,6 +36,8 @@ pub struct HintCount {
     pub points: u32,
     pub stuck: bool,
     pub lines: usize,
+    /// Hints by the rules worth points, as `prefer::rule_slot` counts them.
+    pub uses: [u32; 6],
 }
 
 pub fn difficulty_of(h: &HintCount) -> Difficulty {
@@ -81,6 +83,7 @@ pub fn hint_run(p: &Puzzle, rules: Option<&[Rule]>, opts: &Opts) -> (HintCount, 
     let cheap: Vec<Rule> = order.iter().copied().filter(|&r| r != Rule::Balance && r != Rule::Trial).collect();
     let mut st = LogicState::default();
     let mut points = 0;
+    let mut uses = [0u32; 6];
     for _ in 0..=4 * p.edge_count() {
         let h;
         if one {
@@ -113,12 +116,17 @@ pub fn hint_run(p: &Puzzle, rules: Option<&[Rule]>, opts: &Opts) -> (HintCount, 
             h = x;
         }
         match h {
-            Hint::Solved => return (HintCount { points, stuck: false, lines: st.segs.len() }, st),
-            Hint::Deduction(d) => points += hint_points(&d),
-            _ => return (HintCount { points, stuck: true, lines: st.segs.len() }, st),
+            Hint::Solved => return (HintCount { points, stuck: false, lines: st.segs.len(), uses }, st),
+            Hint::Deduction(d) => {
+                points += hint_points(&d);
+                if let Some(i) = crate::prefer::rule_slot(&d) {
+                    uses[i] += 1;
+                }
+            }
+            _ => return (HintCount { points, stuck: true, lines: st.segs.len(), uses }, st),
         }
     }
-    (HintCount { points, stuck: true, lines: st.segs.len() }, st)
+    (HintCount { points, stuck: true, lines: st.segs.len(), uses }, st)
 }
 
 pub fn rate_difficulty(p: &Puzzle) -> Difficulty {
