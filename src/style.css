@@ -2476,3 +2476,77 @@ img.icon {
 .end-ranking-row .rating-points {
   font-size: 0.8rem;
 }
+
+/* The editing tools' icons show only in the Compact editor. */
+.tool-row .seg-btn .icon {
+  display: none;
+}
+
+/* The Compact editor setting: the editor's buttons icons only (their names kept for screen
+   readers and in their tooltips), no section titles (the Tools one keeps its puzzle info), and
+   the sections sharing rows where they fit. */
+.compact-editor .editor-view > .toolbar {
+  row-gap: 6px;
+  column-gap: 6px;
+}
+.compact-editor .editor-view .toolbar-section {
+  width: auto;
+  flex: 1 1 auto;
+  padding-bottom: 0;
+}
+.compact-editor .editor-view .toolbar-section[data-section='Tools'],
+.compact-editor .editor-view .toolbar-section[data-section='Solver'] {
+  width: 100%;
+}
+.compact-editor .editor-view .toolbar-section[data-section='Transform Grid'] {
+  order: 1;
+}
+.compact-editor .editor-view .toolbar-section[data-section='Level'] {
+  order: 2;
+}
+.compact-editor .editor-view .toolbar-section:not([data-section='Tools']) > .toolbar-title {
+  display: none;
+}
+.compact-editor .editor-view .toolbar-section[data-section='Tools'] > .toolbar-title {
+  min-height: 0;
+  pointer-events: none;
+}
+.compact-editor .editor-view .toolbar-section[data-section='Tools'] > .toolbar-title > :is(.toolbar-chevron, .toolbar-name) {
+  display: none;
+}
+.compact-editor .editor-view .toolbar .btn > span:not(.icon),
+.compact-editor .editor-view .tool-row .seg-btn > span:not(.icon) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.compact-editor .editor-view .tool-row .seg-btn .icon {
+  display: inline-block;
+}
+.compact-editor .editor-view .toolbar-row {
+  gap: 6px;
+}
+.compact-editor .editor-view .toolbar .btn {
+  min-height: 40px;
+  min-width: 0;
+  padding: 0 4px;
+}
+.compact-editor .editor-view .toolbar .btn.stacked .icon {
+  width: 22px;
+  height: 22px;
+}
+.compact-editor .editor-view .tool-row .seg-btn {
+  min-height: 32px;
+}
+.compact-editor .editor-view .tool-row > .btn {
+  flex: 1 1 0;
+}
+.compact-editor .editor-view .tool-row > .segmented {
+  flex: 4 1 0;
+}
+.compact-editor .editor-view .toolbar-row > .btn {
+  flex: 1 1 0;
+}

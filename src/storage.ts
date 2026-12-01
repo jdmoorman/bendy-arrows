@@ -83,9 +83,11 @@ export interface Settings {
   hintMoves: boolean;
   /** On solving, the arrow pulls in and spins into a check mark, and the board takes on its colour. */
   winAnimation: boolean;
+  /** Create mode's buttons as icons only, in a tighter layout without the section titles. */
+  compactEditor: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { checkerboard: true, autoCheck: false, coordinates: false, hintMoves: false, winAnimation: true };
+export const DEFAULT_SETTINGS: Settings = { checkerboard: true, autoCheck: false, coordinates: false, hintMoves: false, winAnimation: true, compactEditor: false };
 
 /** The player app's place: the pack last played, the tab shown, and unfinished boards. */
 export interface PlayerState {

@@ -75,6 +75,7 @@ if (packs) {
 play.setAutoCheck(settings.autoCheck);
 play.setHintMoves(settings.hintMoves);
 play.setWinAnimation(settings.winAnimation);
+editor.setCompact(settings.compactEditor);
 
 /** The puzzle currently loaded in the play view, and where it came from. */
 let playing: Puzzle = createPuzzle(6, 6);
@@ -254,6 +255,7 @@ app.querySelector('[data-act=settings]')!.addEventListener('click', () => {
     play.setAutoCheck(s.autoCheck);
     play.setHintMoves(s.hintMoves);
     play.setWinAnimation(s.winAnimation);
+    editor.setCompact(s.compactEditor);
     storage.saveSettings(s);
   }, hasLogs() ? exportSolveLogs : undefined, exportPuzzleLog());
 });

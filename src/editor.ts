@@ -206,6 +206,17 @@ export class EditorView {
   private gridBtn!: HTMLButtonElement;
   private handles!: HTMLElement;
 
+  /** The toolbar sections folded shut, by title. */
+  private readonly folded = new Set(this.storage.loadEditorFolded());
+  /** The Compact editor setting: icon-only buttons, no section titles, every section open. */
+  private compact = false;
+
+  /** Show the toolbar compact (or not): with no titles to unfold them by, every section opens. */
+  setCompact(on: boolean): void {
+    this.compact = on;
+    for (const d of this.el.querySelectorAll<HTMLDetailsElement>('details.toolbar-section')) d.open = on || !this.folded.has(d.dataset.section!);
+  }
+
   constructor() {
     this.el = document.createElement('section');
     this.el.className = 'view editor-view';
@@ -215,13 +226,13 @@ export class EditorView {
       <div class="suggest-progress" hidden><span></span></div>
       <div class="toolbar">
         <details class="toolbar-section" open data-section="Tools">
-          <summary class="toolbar-title"><span class="toolbar-chevron">${ICONS.chevron}</span>Tools<span class="board-info"></span></summary>
+          <summary class="toolbar-title"><span class="toolbar-chevron">${ICONS.chevron}</span><span class="toolbar-name">Tools</span><span class="board-info"></span></summary>
           <div class="toolbar-row tool-row">
             <div class="segmented" role="group" aria-label="Editing tool">
-              <button class="seg-btn" data-tool="tiles">Tiles</button>
-              <button class="seg-btn" data-tool="walls">Walls</button>
-              <button class="seg-btn" data-tool="ends">Ends</button>
-              <button class="seg-btn" data-tool="path" title="Draw the lines you want the path to take: logic steps build on them, and Fill obstacles fills in every tile and border without a line">Path</button>
+              <button class="seg-btn" data-tool="tiles" title="Tiles">${ICONS.tile}<span>Tiles</span></button>
+              <button class="seg-btn" data-tool="walls" title="Walls">${ICONS.wall}<span>Walls</span></button>
+              <button class="seg-btn" data-tool="ends" title="Ends">${ICONS.ends}<span>Ends</span></button>
+              <button class="seg-btn" data-tool="path" title="Draw the lines you want the path to take: logic steps build on them, and Fill obstacles fills in every tile and border without a line">${ICONS.path}<span>Path</span></button>
             </div>
             <button class="btn stacked" data-act="suggest" title="Suggest walls: the change (a wall added, taken away or moved) after which the puzzle scores the most difficulty points with the hints' rules (takes a moment; tap again to stop)">${ICONS.bulb}<span>Suggest</span></button>
             <button class="btn stacked" data-act="oneshot" aria-pressed="false" title="One-shot: the path is drawn in one stroke from the tail, and hints and logic follow it">${ICONS.route}<span>One-shot</span></button>
@@ -265,8 +276,8 @@ export class EditorView {
         <details class="toolbar-section" open data-section="Level">
           <summary class="toolbar-title"><span class="toolbar-chevron">${ICONS.chevron}</span>Level</summary>
           <div class="toolbar-row actions-row">
-            <button class="btn stacked" data-act="undo">${ICONS.undo}<span>Undo</span></button>
-            <button class="btn stacked" data-act="redo">${ICONS.redo}<span>Redo</span></button>
+            <button class="btn stacked" data-act="undo" title="Undo">${ICONS.undo}<span>Undo</span></button>
+            <button class="btn stacked" data-act="redo" title="Redo">${ICONS.redo}<span>Redo</span></button>
             <button class="btn stacked" data-act="new" title="New puzzle: blank or generated">${ICONS.plus}<span>New</span></button>
             <button class="btn stacked" data-act="save" title="Save to the library">${ICONS.save}<span>Save</span></button>
             <button class="btn primary stacked" data-act="play" title="Play">${ICONS.play}<span>Play</span></button>
@@ -275,11 +286,13 @@ export class EditorView {
       </div>`;
     this.svg = this.el.querySelector('svg')!;
     // Sections fold shut with a tap on their titles, and stay folded next time.
-    const folded = new Set(this.storage.loadEditorFolded());
+    const folded = this.folded;
     for (const d of this.el.querySelectorAll<HTMLDetailsElement>('details.toolbar-section')) {
       const title = d.dataset.section!;
       d.open = !folded.has(title);
       d.addEventListener('toggle', () => {
+        // Compact, every section shows (with no title to fold it by), and stays as it was saved.
+        if (this.compact) return;
         if (d.open) folded.delete(title);
         else folded.add(title);
         this.storage.saveEditorFolded([...folded]);

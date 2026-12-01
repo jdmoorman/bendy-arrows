@@ -21,9 +21,10 @@ export function applySettings(s: Settings): void {
   applyTheme(isDark(s) ? 'dark' : 'light');
   document.documentElement.classList.toggle('no-checkerboard', !s.checkerboard);
   setShowCoordinates(s.coordinates);
+  document.documentElement.classList.toggle('compact-editor', s.compactEditor);
 }
 
-type Flag = 'checkerboard' | 'coordinates' | 'autoCheck' | 'hintMoves' | 'winAnimation';
+type Flag = 'checkerboard' | 'coordinates' | 'autoCheck' | 'hintMoves' | 'winAnimation' | 'compactEditor';
 const flag = (key: Flag, label: string) => ({
   label,
   get: (s: Settings) => s[key],
@@ -37,6 +38,7 @@ const SWITCHES: { label: string; get: (s: Settings) => boolean; set: (s: Setting
   flag('autoCheck', 'Auto-check'),
   flag('hintMoves', 'Hints show the move'),
   flag('winAnimation', 'Win animation'),
+  flag('compactEditor', 'Compact editor'),
 ];
 
 /** The settings sheet: one switch per setting, saved as soon as it changes. */

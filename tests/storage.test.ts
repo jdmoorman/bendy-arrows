@@ -71,10 +71,10 @@ describe('Storage', () => {
 describe('settings', () => {
   test('default to checkerboard on, auto-check off, win animation on, and round-trip', () => {
     const s = new Storage(new MemStore());
-    expect(s.loadSettings()).toEqual({ checkerboard: true, autoCheck: false, coordinates: false, hintMoves: false, winAnimation: true });
-    s.saveSettings({ checkerboard: false, autoCheck: false, theme: 'dark', coordinates: true, hintMoves: true, winAnimation: false });
-    expect(s.loadSettings()).toEqual({ checkerboard: false, autoCheck: false, theme: 'dark', coordinates: true, hintMoves: true, winAnimation: false });
-    expect(new Storage(null).loadSettings()).toEqual({ checkerboard: true, autoCheck: false, coordinates: false, hintMoves: false, winAnimation: true });
+    expect(s.loadSettings()).toEqual({ checkerboard: true, autoCheck: false, coordinates: false, hintMoves: false, winAnimation: true, compactEditor: false });
+    s.saveSettings({ checkerboard: false, autoCheck: false, theme: 'dark', coordinates: true, hintMoves: true, winAnimation: false, compactEditor: true });
+    expect(s.loadSettings()).toEqual({ checkerboard: false, autoCheck: false, theme: 'dark', coordinates: true, hintMoves: true, winAnimation: false, compactEditor: true });
+    expect(new Storage(null).loadSettings()).toEqual({ checkerboard: true, autoCheck: false, coordinates: false, hintMoves: false, winAnimation: true, compactEditor: false });
   });
 
   test('older saves: Dark theme on is kept as picked; off follows the device', () => {
