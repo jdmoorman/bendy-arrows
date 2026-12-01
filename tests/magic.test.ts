@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { decodePuzzle } from '../src/codec';
 import { boardProblem, criterionScore, scoreText, turnShare } from '../src/magic';
 import { createPuzzle, portEnd, portId } from '../src/model';
 
@@ -36,4 +37,11 @@ describe('boardProblem', () => {
     p.endpoints = p.endpoints.slice(0, 1);
     expect(boardProblem(p)).toBeNull();
   });
+
+  it('gives up within a few seconds on an open board whose ends the solver can’t settle', () => {
+    // 10×10, no ends: hundreds of pairs, nearly all past the solver's step limit (once 2 minutes).
+    const t = performance.now();
+    expect(boardProblem(decodePuzzle('BwlIhf2qVLwrAA'))).toBeNull();
+    expect(performance.now() - t).toBeLessThan(6000);
+  }, 20000);
 });

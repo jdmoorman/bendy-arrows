@@ -160,8 +160,13 @@ export function band(d: Difficulty): [number, number] {
   return d === 'easy' ? [0, 1] : d === 'medium' ? [2, 11] : d === 'hard' ? [12, 39] : [40, 80];
 }
 
-/** Why a board can't be a fixed template; null if it can (or the solver gave up looking). */
-export function templateProblem(p: Puzzle, blackNear = false): string | null {
+/**
+ * Why a board can't be a fixed template; null if it can (or the solver gave up looking, or the
+ * pairs of ends took longer than `budgetMs` to try: an open board may have hundreds the solver
+ * can't settle).
+ */
+export function templateProblem(p: Puzzle, blackNear = false, budgetMs = Infinity): string | null {
+  const start = performance.now();
   // The open tiles must be all one piece, or no path goes through them.
   const n = cellCount(p);
   const open: number[] = [];
@@ -195,6 +200,7 @@ export function templateProblem(p: Puzzle, blackNear = false): string | null {
   const rand = new Rng(0);
   let unsure = false;
   for (const [x, y] of pairs) {
+    if (performance.now() - start > budgetMs) return null;
     if (p.blocked.has(portCell(p, x.port)) || p.blocked.has(portCell(p, y.port))) continue;
     const q = clonePuzzle(p);
     q.endpoints = [x, y];

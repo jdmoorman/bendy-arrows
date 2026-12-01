@@ -109,7 +109,8 @@ export function turnShare(p: Puzzle): number {
  * it already has a unique solution (nothing for a build to add).
  */
 export function boardProblem(p: Puzzle): string | null {
-  const problem = templateProblem(p);
+  // A few seconds at most: past that, let the build try (it looks for itself).
+  const problem = templateProblem(p, false, 3000);
   if (problem) return problem;
   if (p.endpoints.length === 2 && solve(p, { maxSolutions: 2 }).status === 'unique') return 'It already has a unique solution.';
   return null;
