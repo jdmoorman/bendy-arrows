@@ -50,6 +50,8 @@ export interface BuildRequest {
   w: number;
   h: number;
   target: Difficulty;
+  /** Points to aim within instead of the target's band (`target` then only names it). */
+  range?: [number, number];
   /**
    * No aim (`target` then only names it): each step makes all it can of `maximize`, whatever
    * the points, and every build counts as a hit.

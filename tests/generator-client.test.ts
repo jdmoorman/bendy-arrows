@@ -78,6 +78,13 @@ describe('generateInBackground', () => {
     expect(last.near?.seed).toBe(13);
   });
 
+  it('with a range, the best has points within it', async () => {
+    fakeWorkers((s) => (s === 11 ? ['hard', 25] : s === 13 ? ['hard', 17] : ['hard', 30]), () => 1);
+    const last = await runUntil({ ...request, range: [15, 20] }, (tried) => tried >= 10);
+    expect(last.best?.seed).toBe(13);
+    expect(last.best?.points).toBe(17);
+  });
+
   it('with any, every build hits: the best has the highest score, whatever its difficulty', async () => {
     fakeWorkers(
       (s) => (s === 13 ? ['easy', 0] : ['hard', 20]),
@@ -115,9 +122,13 @@ describe('generateInBackground', () => {
 });
 
 describe('hits', () => {
-  it('takes the difficulty, or with any, every build', () => {
+  it('takes the difficulty, points within a range that the hints did not get stuck on, or with any, every build', () => {
     expect(hits({ target: 'hard' }, { difficulty: 'hard', points: 12 })).toBe(true);
     expect(hits({ target: 'hard' }, { difficulty: 'medium', points: 11 })).toBe(false);
+    expect(hits({ target: 'hard', range: [10, 20] }, { difficulty: 'medium', points: 10 })).toBe(true);
+    expect(hits({ target: 'hard', range: [10, 20] }, { difficulty: 'hard', points: 21 })).toBe(false);
+    // Stuck: very hard whatever its points.
+    expect(hits({ target: 'hard', range: [10, 20] }, { difficulty: 'veryhard', points: 15 })).toBe(false);
     expect(hits({ target: 'easy', any: true }, { difficulty: 'veryhard', points: 50 })).toBe(true);
   });
 });

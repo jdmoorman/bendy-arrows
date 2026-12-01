@@ -35,7 +35,7 @@ export function generateInBackground(opts: BuildRequest, onProgress?: (tried: nu
   const result = new Promise<never>((_, reject) => (fail = reject));
   const workers: Worker[] = [];
   const stop = () => workers.forEach((w) => w.terminate());
-  const [lo, hi] = band(opts.target);
+  const [lo, hi] = opts.range ?? band(opts.target);
   const off = (points: number) => (points < lo ? lo - points : Math.max(0, points - hi));
   let next = opts.seed;
   let tried = 0;
