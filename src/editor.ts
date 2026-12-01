@@ -654,9 +654,11 @@ export class EditorView {
       tip.append(head);
       if (s.options) {
         const list = document.createElement('ul');
-        for (const o of options) {
+        // Five at most, then an ellipsis (six whole when that's all there are).
+        const shown = options.length > 6 ? options.slice(0, 5) : options;
+        for (const text of [...shown.map((o) => moveText(this.puzzle, o)), ...(shown.length < options.length ? ['…'] : [])]) {
           const li = document.createElement('li');
-          li.textContent = moveText(this.puzzle, o);
+          li.textContent = text;
           list.append(li);
         }
         tip.append(list);
