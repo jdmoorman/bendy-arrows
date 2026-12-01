@@ -598,8 +598,9 @@ export class EditorView {
 
   /**
    * Over the slider: a bar for each step, between the places before and after it, as tall as the
-   * moves the rules found there (log scale: many early, few late), stacked from the cheapest
-   * (lightest) to the dearest (darkest) by difficulty points. The step shown is marked.
+   * moves as easy as the easiest the rules found there (log scale: many early, few late), shaded
+   * by their difficulty points (darker harder). A one-shot's bars are all full height, shaded by
+   * each step's own difficulty. The step shown is marked.
    */
   private drawHist(at: number) {
     const found = this.steps.filter((x): x is Extract<LogicStep, { kind: 'step' }> => x.kind === 'step');
@@ -607,8 +608,10 @@ export class EditorView {
     if (key === this.histKey) return;
     this.histKey = key;
     const n = found.length;
-    // Only the moves as easy as the easiest there.
-    const moves = found.map((s) => nearEasiest(s.options ?? []));
+    // Only the moves as easy as the easiest there. A one-shot's steps (no other moves worked out):
+    // each bar full height, shaded by the step's own difficulty.
+    const moves = found.map((s) => (s.options ? nearEasiest(s.options) : [{ rule: s.rule, points: s.points, cell: 0, lines: 0, xs: 0 }]));
+    const one = found.some((s) => !s.options);
     const max = Math.max(1, ...moves.map((m) => m.length));
     const bars = found.map((s, i) => {
       const options = moves[i];
@@ -618,7 +621,7 @@ export class EditorView {
       bar.className = `hist-bar${i + 1 === at ? ' now' : ''}`;
       bar.style.left = `${(100 * i) / n}%`;
       bar.style.width = `${100 / n}%`;
-      bar.style.height = `${(100 * Math.log1p(options.length)) / Math.log1p(max)}%`;
+      bar.style.height = one ? '100%' : `${(100 * Math.log1p(options.length)) / Math.log1p(max)}%`;
       // Cheapest at the bottom: each difficulty its share of the bar.
       const by = new Map<number, number>();
       for (const o of options) by.set(o.points, (by.get(o.points) ?? 0) + 1);
@@ -632,14 +635,18 @@ export class EditorView {
       const tip = document.createElement('span');
       tip.className = 'hist-tip';
       const head = document.createElement('strong');
-      head.textContent = `Step ${i + 1}: ${s.label}. ${optionsText(s.options ?? [])}`;
-      const list = document.createElement('ul');
-      for (const o of options) {
-        const li = document.createElement('li');
-        li.textContent = moveText(this.puzzle, o);
-        list.append(li);
+      const pts = `${s.points} point${s.points === 1 ? '' : 's'}`;
+      head.textContent = s.options ? `Step ${i + 1}: ${s.label}. ${optionsText(s.options)}` : `Step ${i + 1}: ${s.label}, ${pts}`;
+      tip.append(head);
+      if (s.options) {
+        const list = document.createElement('ul');
+        for (const o of options) {
+          const li = document.createElement('li');
+          li.textContent = moveText(this.puzzle, o);
+          list.append(li);
+        }
+        tip.append(list);
       }
-      tip.append(head, list);
       bar.append(tip);
       // Near the right end, the list opens leftwards so it stays on screen.
       if (i >= n / 2) tip.classList.add('left');
