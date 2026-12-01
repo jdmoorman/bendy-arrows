@@ -1354,9 +1354,18 @@ img.icon {
   overscroll-behavior: contain;
 }
 @media (hover: hover) {
-  .hist-bar:hover .hist-tip {
+  .scrub-hist:not(.pinning) .hist-bar:hover .hist-tip {
     display: block;
   }
+}
+.hist-bar.pinned .hist-tip {
+  display: block;
+}
+.hist-tip li {
+  cursor: pointer;
+}
+.hist-tip li:hover {
+  color: var(--accent);
 }
 .hist-part.p0 {
   background: color-mix(in srgb, var(--text) 18%, transparent);

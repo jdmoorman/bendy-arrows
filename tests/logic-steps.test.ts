@@ -21,7 +21,7 @@ describe('logicStep with options', () => {
 });
 
 describe('nearEasiest, optionsText and moveText', () => {
-  const o = (rule: 'continue' | 'corners' | 'bottlenecks', points: number) => ({ rule, points, cell: 0, lines: [1, 2], xs: [] });
+  const o = (rule: 'continue' | 'corners' | 'bottlenecks', points: number) => ({ rule, points, cell: 0, lines: [1, 2], xs: [], focus: [0] });
   it('keeps the moves as easy as the easiest, and counts the rest as harder', () => {
     const options = [o('continue', 0), o('corners', 0), o('corners', 0), o('bottlenecks', 1)];
     expect(nearEasiest(options)).toHaveLength(3);

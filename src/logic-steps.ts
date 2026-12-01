@@ -36,17 +36,26 @@ export type LogicStep =
   | { kind: 'none' };
 
 /**
- * One move the rules find: its rule, difficulty points, tile, and the lines and X marks it adds.
+ * One move the rules find: its rule, difficulty points, tile, the lines and X marks it adds and
+ * the tiles it's about (its area, for an area rule).
  * An area rule's (Bottlenecks, Checkerboard) also its area's size, and its tile is one
  * of the border it marks first (the area's own is only its first tile).
  */
-export type MoveOption = { rule: RuleId; points: number; cell: number; lines: number[]; xs: number[]; area?: number };
+export type MoveOption = { rule: RuleId; points: number; cell: number; lines: number[]; xs: number[]; area?: number; focus: number[] };
 
 const isAreaRule = (r: RuleId) => r === 'balance' || r === 'bottlenecks';
 
 /** A deduction as a move from `base`. */
 function moveOf(p: Puzzle, base: LogicState, d: Deduction): MoveOption {
-  const o: MoveOption = { rule: d.rule, points: hintPoints(d), cell: d.cell, lines: d.segments.filter((e) => !base.segments.has(e)), xs: d.xs.filter((e) => !base.xs.has(e)) };
+  const o: MoveOption = {
+    rule: d.rule,
+    points: hintPoints(d),
+    cell: d.cell,
+    lines: d.segments.filter((e) => !base.segments.has(e)),
+    xs: d.xs.filter((e) => !base.xs.has(e)),
+    // The tiles it's about, highlighted as Step does.
+    focus: d.cells ?? [d.cell],
+  };
   const edge = o.lines[0] ?? o.xs[0];
   if (isAreaRule(d.rule) && edge !== undefined) {
     o.cell = edgeCells(p, edge)[0];
