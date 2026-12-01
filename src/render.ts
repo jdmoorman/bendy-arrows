@@ -564,16 +564,16 @@ function retractedArrow(
   };
   const c0 = bend ? mean((f) => pathAt(from + f * span)) : ([0, 0] as Pt);
   const c1 = bend ? mean((f) => checkAt(toCheck(f))) : ([0, 0] as Pt);
-  // It always turns anticlockwise: with y down, a negative angle. Between the L's way and the
-  // check's (under half a turn either way) and the full turn, that's one to one and a half turns.
-  const turn = -1;
   // The shape changes with the L turned to lie as the check does (its head's arm along the
   // check's), so the corner keeps its bend; the whole then turns from the L's way to the check's,
-  // plus the full turn.
+  // plus a full turn.
   const armAt = pivot >= 0 ? pivot : segOf(mid);
   const arm = Math.atan2(pts[armAt + 1][1] - pts[armAt][1], pts[armAt + 1][0] - pts[armAt][0]);
   let align = Math.atan2(up[1], up[0]) - arm;
   align = Math.atan2(Math.sin(align), Math.cos(align));
+  // It always turns anticlockwise (with y down, a negative angle): a full turn plus the L's, and
+  // where the L's turn would take some away, two full turns: 1.15 to 1.9 turns in all.
+  const turn = align > 0 ? -2 : -1;
   const angle = -(1 - bend) * (align + turn * 2 * Math.PI);
   const [ac, as] = [Math.cos(align), Math.sin(align)];
   const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
