@@ -56,7 +56,7 @@ export interface RenderOptions {
   pad?: number;
   /** Tiles to shade in the highlight colour (e.g. the tile a hint is about). */
   focusCells?: Set<number>;
-  /** Show the checkerboard within the focus tiles (a Checkerboard balance hint), even with shading off. */
+  /** Show the checkerboard within the focus tiles (a Checkerboard hint), even with shading off. */
   focusCheckerboard?: boolean;
   /** The keyboard cursor's tile, outlined on top. */
   cursor?: number;

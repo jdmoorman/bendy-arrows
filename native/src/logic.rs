@@ -66,7 +66,7 @@ impl Rules {
     }
 }
 
-/// Area sources for Checkerboard balance, as bits: mincut 1, mincut2 2.
+/// Area sources for Checkerboard, as bits: mincut 1, mincut2 2.
 pub const ALL_SOURCES: u8 = 3;
 
 #[derive(Clone, Debug)]

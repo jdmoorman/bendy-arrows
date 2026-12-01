@@ -103,15 +103,15 @@ export function logicSolves(p: Puzzle, rules: RuleId[], opts: LogicOptions = {})
 /** The rules difficulty is rated with: all of them. */
 export const RATING_RULES: RuleId[] = ALL_RULES;
 
-/** Every rated rule except the advanced ones (Dodge the loop, Checkerboard balance): what an Easy puzzle may need. */
+/** Every rated rule except the advanced ones (Dodge the loop, Checkerboard): what an Easy puzzle may need. */
 export const EASY_RULES: RuleId[] = RATING_RULES.filter((r) => !ADVANCED_RULES.includes(r));
 
-/** Largest Checkerboard balance area (in tiles) a Medium puzzle may need. */
+/** Largest Checkerboard area (in tiles) a Medium puzzle may need. */
 export const MEDIUM_BALANCE_AREA = 8;
 
 /**
  * Which rules a puzzle needs, for checking the rules themselves (the test samples): easy without
- * Checkerboard balance, medium with it on areas of up to MEDIUM_BALANCE_AREA tiles, hard with
+ * Checkerboard, medium with it on areas of up to MEDIUM_BALANCE_AREA tiles, hard with
  * bigger areas, very hard beyond all the rules. (Not the difficulty players see: see rateDifficulty.)
  */
 export function rulesNeeded(p: Puzzle, opts: LogicOptions = {}): Difficulty {

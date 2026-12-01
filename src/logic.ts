@@ -56,7 +56,7 @@ export const RULES: RuleInfo[] = [
   },
   {
     id: 'balance',
-    label: 'Checkerboard balance',
+    label: 'Checkerboard',
     hint: 'The path alternates colours, so it crosses into an area with as many dark tiles as light ones on dark and light tiles equally often.',
   },
 ];
@@ -217,18 +217,18 @@ function closedBorders(p: Puzzle, state: LogicState, need: Int8Array): Set<numbe
 }
 
 /** Everything the rules can conclude from a state (each deduction is new). */
-/** Where Checkerboard balance looks for areas to check: one or two ways out on one colour. */
+/** Where Checkerboard looks for areas to check: one or two ways out on one colour. */
 export type AreaSource = 'mincut' | 'mincut2';
 export const AREA_SOURCES: AreaSource[] = ['mincut', 'mincut2'];
 
 export interface LogicOptions {
-  /** Only use Checkerboard balance on areas of at most this many tiles. */
+  /** Only use Checkerboard on areas of at most this many tiles. */
   balanceMaxArea?: number;
   /** Which kinds of area to check (all of them if missing). */
   areaSources?: AreaSource[];
   /** A tile to look near first: the one-step trial tries the borders closest to it first (a one-shot's head). */
   focus?: number;
-  /** Checkerboard balance only draws lines: no X marks from it (always so for a one-shot). */
+  /** Checkerboard only draws lines: no X marks from it (always so for a one-shot). */
   checkerboardLinesOnly?: boolean;
   /**
    * Tiles joined to a stroke: contradictions that touch none of them are passed over (Trial's
@@ -942,7 +942,7 @@ export const HINT_ORDER: RuleId[] = ['continue', 'corners', 'passages', 'noLoops
  * checkerboard rules (all but the small steps: see smallBalance and findStrokeHint).
  */
 export const STROKE_HINT_ORDER: RuleId[] = [...HINT_ORDER.filter((r) => r !== 'balance'), 'trial', 'balance'];
-/** A small Checkerboard balance step: an area of up to 7 tiles drawing at most one line (2 points; one-shots take it before the trial). */
+/** A small Checkerboard step: an area of up to 7 tiles drawing at most one line (2 points; one-shots take it before the trial). */
 export function smallBalance(d: Deduction): boolean {
   return d.rule === 'balance' && (d.cells?.length ?? 0) <= 7 && d.segments.length <= 1;
 }
@@ -1464,7 +1464,7 @@ const TWO_EXIT_AREA = 30;
  * Take a border e from tile x to tile y, and a group of tiles of x's colour, x among them, with
  * as many neighbours (not counting y across e) as tiles. The group and those neighbours make an
  * area with as many shaded tiles as white, and if y is outside it, e is the only border out of
- * it from a tile of x's colour. Checkerboard balance then says the path uses e (and crosses
+ * it from a tile of x's colour. Checkerboard then says the path uses e (and crosses
  * into the area on the other colour exactly once).
  *
  * The smallest such group comes from a maximum matching of the tiles without e (Hall's
@@ -1478,13 +1478,13 @@ const TWO_EXIT_AREA = 30;
  * with an odd number of tiles, one is always left out, and which one is chance). So the path is
  * closed into a loop through made-up tiles off the board: one joined to both ends when they are
  * the same colour, or two joined to each other, one beside each end, when they aren't. A path end
- * then has a way out through a made-up tile, as Checkerboard balance counts it. The areas passed
+ * then has a way out through a made-up tile, as Checkerboard counts it. The areas passed
  * on are their real tiles (any area is safe to try: `visit` works out what really follows).
  *
  * With `twoWays`, areas whose tiles of x's colour have a second way out instead, a border e2:
  * such an area is a group like the above in the board without both, and the matching is mended
  * for e2 just as for e (only among the tiles the growth from x reaches, to keep it quick). Each
- * one tried is a border from a tile of x's colour that growth reaches. Checkerboard balance then
+ * one tried is a border from a tile of x's colour that growth reaches. Checkerboard then
  * says (when the other colour already has two lines out) that the path uses both ways out and
  * crosses no more on the other colour. (Three ways out were tried too, but never changed a
  * rating or a hint.)
@@ -1694,7 +1694,7 @@ function oneExitAreas(
 
 /**
  * Rules about areas of the board: the borders into an area (bottlenecks),
- * and its count of shaded and white tiles (checkerboard balance).
+ * and its count of shaded and white tiles (checkerboard).
  */
 /**
  * `areaRules`, remembered per puzzle: it's a pure function of the board's marks and of which area
@@ -1805,7 +1805,7 @@ function areaRules(
   };
 
   /**
-   * Checkerboard balance. The path alternates colours, so inside any area it
+   * Checkerboard. The path alternates colours, so inside any area it
    * runs in stretches whose shaded-minus-white count is +1, 0 or -1 depending
    * on the colours of the stretch's two end tiles. Each stretch ends where the
    * path crosses into the area or at a path end, so
@@ -1901,12 +1901,12 @@ function areaRules(
     return bad && far(near, bad.cells ?? []) ? null : bad;
   };
 
-  // Checkerboard balance tries first the areas whose tiles of one colour have only one border
+  // Checkerboard tries first the areas whose tiles of one colour have only one border
   // out between them, then two. The extra way out makes an area about twice as hard to spot, so
   // once areas with one find a move, those with two only look for areas under half the size
   // (area x 2 must beat the best found so far).
   if (checker) {
-    // Areas Checkerboard balance can't use (see `balance`) stop the search early.
+    // Areas Checkerboard can't use (see `balance`) stop the search early.
     const limit = Math.min(balanceMaxArea, cells.length - 1, Math.floor((p.w * p.h - 1) / 2));
     const kinds: [AreaSource, number][] = [
       ['mincut', limit],

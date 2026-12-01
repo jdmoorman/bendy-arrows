@@ -16,7 +16,7 @@ export type LogicStep =
       xs: number[];
       /** The marks the step put down. */
       fresh: number[];
-      /** The tiles it's about, and whether to show them as a checkerboard (Checkerboard balance). */
+      /** The tiles it's about, and whether to show them as a checkerboard (Checkerboard). */
       focus: number[];
       checker: boolean;
       /** A trial's supposed lines, and the tiles where it breaks. */
@@ -37,7 +37,7 @@ export type LogicStep =
 
 /**
  * One move the rules find: its rule, difficulty points, tile, and the lines and X marks it adds.
- * An area rule's (Bottlenecks, Checkerboard balance) also its area's size, and its tile is one
+ * An area rule's (Bottlenecks, Checkerboard) also its area's size, and its tile is one
  * of the border it marks first (the area's own is only its first tile).
  */
 export type MoveOption = { rule: RuleId; points: number; cell: number; lines: number[]; xs: number[]; area?: number };
@@ -158,13 +158,13 @@ export function optionsText(options: MoveOption[]): string {
 
 /**
  * A move in words, its tiles named as the grid coordinates label them: "Continue at E3: 2 lines,
- * 1 X (1 point)"; an area rule's by the border it marks first, "Checkerboard balance at D3–D4:
- * 1 line, area of 24 tiles (4 points)".
+ * 1 X (1 point)"; an area rule's by the border it marks first, "Checkerboard at D3–D4:
+ * 1 line, area of 24 (4 points)".
  */
 export function moveText(p: { w: number; h: number }, o: MoveOption): string {
   const tile = (c: number) => `${columnName(c % p.w)}${Math.floor(c / p.w) + 1}`;
   const n = (k: number, what: string) => k && `${k} ${what}${k === 1 ? '' : 's'}`;
-  const marks = [n(o.lines.length, 'line'), n(o.xs.length, 'X'), o.area && `area of ${o.area} tiles`].filter(Boolean).join(', ');
+  const marks = [n(o.lines.length, 'line'), n(o.xs.length, 'X'), o.area && `area of ${o.area}`].filter(Boolean).join(', ');
   const pts = o.points ? ` (${o.points} point${o.points === 1 ? '' : 's'})` : '';
   const edge = o.lines[0] ?? o.xs[0];
   const at = isAreaRule(o.rule) && edge !== undefined ? edgeCells(p, edge).map(tile).join('–') : tile(o.cell);

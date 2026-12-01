@@ -143,7 +143,7 @@ export class EditorView {
   private logicBad: number[] = [];
   /** The area the latest step is about. */
   private logicFocus = new Set<number>();
-  /** The focus is a Checkerboard balance area: it keeps the checkerboard. */
+  /** The focus is a Checkerboard area: it keeps the checkerboard. */
   private logicFocusChecker = false;
   /** A One-step trial step: the lines its supposition leads to (pale red) and the tiles where that breaks. */
   private logicTrial: { phantom: Set<number>; broken: Set<number> } | null = null;

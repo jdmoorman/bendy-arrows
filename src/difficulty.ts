@@ -40,7 +40,7 @@ export function ratingHints(r: Rating): HintCount | null {
 
 /**
  * A hint's points: the rules up to No early finish 0; No sealed areas and Bottlenecks 1; Dodge the loop 2;
- * Checkerboard balance about an area of up to 7 tiles drawing at most one line 2, a bigger
+ * Checkerboard about an area of up to 7 tiles drawing at most one line 2, a bigger
  * area or more lines 4; the One-step trial 4.
  */
 export function hintPoints(d: Deduction): number {

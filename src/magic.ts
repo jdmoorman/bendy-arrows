@@ -25,12 +25,12 @@ export function hits(aim: Aim, b: { difficulty: Difficulty; points: number }): b
 
 /**
  * What else Magic can make the most of among builds that hit the aim: the fewest obstacles or
- * the most black tiles; the most hints by one of the rules worth points (Checkerboard balance
+ * the most black tiles; the most hints by one of the rules worth points (Checkerboard
  * split by the lines a step draws: one, or two or more), or the most such rules used; the
  * solution turning at the most or the fewest of its tiles.
  */
 export type Criterion = 'sparse' | 'black' | RuleCriterion | 'diverse' | 'bendy' | 'straight';
-/** The rules worth points, Checkerboard balance split in two. */
+/** The rules worth points, Checkerboard split in two. */
 type RuleCriterion = 'noSeal' | 'bottlenecks' | 'loopDodge' | 'balance1' | 'balance2' | 'trial';
 const RULE_CRITERIA: RuleCriterion[] = ['noSeal', 'bottlenecks', 'loopDodge', 'balance1', 'balance2', 'trial'];
 

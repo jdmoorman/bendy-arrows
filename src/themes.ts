@@ -76,7 +76,7 @@ export const THEMES = {
     'hint-x': '#8cff5e',
     // The highlighted tiles a hint points to: strong enough to spot at a glance.
     'hint-fill': 'rgba(181, 232, 160, 0.6)',
-    // Its shaded checkerboard tiles, for a Checkerboard balance hint: darker, as tile-alt is.
+    // Its shaded checkerboard tiles, for a Checkerboard hint: darker, as tile-alt is.
     'hint-fill-alt': 'rgba(181, 232, 160, 0.42)',
     // The same light as the end arrows (an orange was too close to the red of a wrong mark).
     xmark: '#e6e9f0',
@@ -121,7 +121,7 @@ export const THEMES = {
     'hint-x': '#356b25',
     // The highlighted tiles a hint points to: strong enough to spot at a glance.
     'hint-fill': '#b6e39f',
-    // Its shaded checkerboard tiles, for a Checkerboard balance hint: darker, as tile-alt is.
+    // Its shaded checkerboard tiles, for a Checkerboard hint: darker, as tile-alt is.
     'hint-fill-alt': '#a2ca8d',
     xmark: '#000000',
     error: '#d92d4b',

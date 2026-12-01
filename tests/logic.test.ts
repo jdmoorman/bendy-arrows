@@ -93,7 +93,7 @@ describe('logic rules', () => {
     expect(step.segments).toEqual(expect.arrayContaining([edgeBetween(p, 1, 2), edgeBetween(p, 4, 8)]));
   });
 
-  test('checkerboard balance: a balanced area is left on shaded and white tiles equally', () => {
+  test('checkerboard: a balanced area is left on shaded and white tiles equally', () => {
     // 4x4, ends low on the right: the left column (white, shaded, white, shaded) can only be left from
     // its top (white) and bottom (shaded) tiles, so both must be used.
     const p = board(4, 4);
@@ -256,7 +256,7 @@ describe('sample difficulty', async () => {
 
 describe('hint choice', async () => {
   const { findHint, deductions, HINT_ORDER } = await import('../src/logic');
-  // Dodge the loop comes before Checkerboard balance: left out, so these test balance's choices.
+  // Dodge the loop comes before Checkerboard: left out, so these test balance's choices.
   const noDodge = HINT_ORDER.filter((r) => r !== 'loopDodge');
   const { SAMPLES } = await import('./samples');
   const { decodePuzzle } = await import('../src/codec');
@@ -265,7 +265,7 @@ describe('hint choice', async () => {
     let tried = 0;
     for (const s of SAMPLES.filter((x) => !x.group && x.level === 'medium')) {
       const p = decodePuzzle(s.code);
-      // Where the easy rules get stuck, the hint must use Checkerboard balance.
+      // Where the easy rules get stuck, the hint must use Checkerboard.
       const state = runToEnd(p, EASY_RULES).state;
       const h = findHint(p, state, noDodge);
       if (h.kind !== 'deduction' || h.deduction.rule !== 'balance') continue;
@@ -276,7 +276,7 @@ describe('hint choice', async () => {
       const fewest = Math.min(...all.filter((d) => d.cells!.length === smallest).map((d) => d.exitTiles!));
       expect(h.deduction.exitTiles, s.name).toBe(fewest);
     }
-    // Four medium samples need Checkerboard balance (the Numbers samples that also did are gone).
+    // Four medium samples need Checkerboard (the Numbers samples that also did are gone).
     expect(tried).toBeGreaterThanOrEqual(4);
   });
   test('a small area wins over a much bigger one with one exit fewer', () => {
@@ -336,7 +336,7 @@ describe('orientation', async () => {
   const { decodePuzzle } = await import('../src/codec');
   const { rulesNeeded: rateDifficulty } = await import('../src/generator');
   const { transformPuzzle } = await import('../src/model');
-  test('rooms for Checkerboard balance do not depend on which way the board faces', () => {
+  test('rooms for Checkerboard do not depend on which way the board faces', () => {
     // This 7×7 once rated very hard one way and hard mirrored: a tie in growing a
     // room was always broken towards the top left.
     const p = decodePuzzle('BjGm4YgNS8d_SYA');
@@ -365,7 +365,7 @@ describe('area sources', async () => {
   const { deductions } = await import('../src/logic');
   const { decodePuzzle } = await import('../src/codec');
   const { SAMPLES } = await import('./samples');
-  test('switching them all off leaves no Checkerboard balance', () => {
+  test('switching them all off leaves no Checkerboard', () => {
     const p = decodePuzzle('BjGhLYr-SEN9QHQ');
     expect(deductions(p, empty(), ['balance']).length).toBeGreaterThan(0);
     expect(deductions(p, empty(), ['balance'], { areaSources: [] }).length).toBe(0);
