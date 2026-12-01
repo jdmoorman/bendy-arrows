@@ -35,22 +35,20 @@ export type LogicStep =
   | { kind: 'solved' }
   | { kind: 'none' };
 
-/** One move the rules find: its rule, difficulty points, tile, and the lines and X marks it adds. */
 /**
- * A move: its rule, difficulty points, tile and the marks it adds. An area rule's (Bottlenecks,
- * Checkerboard balance) is named by the border it marks first (`edge`, `cell` one of its tiles) and
- * its area's size, as its own tile is only the area's first.
+ * One move the rules find: its rule, difficulty points, tile, and the lines and X marks it adds.
+ * An area rule's (Bottlenecks, Checkerboard balance) also its area's size, and its tile is one
+ * of the border it marks first (the area's own is only its first tile).
  */
-export type MoveOption = { rule: RuleId; points: number; cell: number; lines: number; xs: number; edge?: number; area?: number };
+export type MoveOption = { rule: RuleId; points: number; cell: number; lines: number[]; xs: number[]; area?: number };
+
+const isAreaRule = (r: RuleId) => r === 'balance' || r === 'bottlenecks';
 
 /** A deduction as a move from `base`. */
 function moveOf(p: Puzzle, base: LogicState, d: Deduction): MoveOption {
-  const lines = d.segments.filter((e) => !base.segments.has(e));
-  const xs = d.xs.filter((e) => !base.xs.has(e));
-  const o: MoveOption = { rule: d.rule, points: hintPoints(d), cell: d.cell, lines: lines.length, xs: xs.length };
-  const edge = lines[0] ?? xs[0];
-  if ((d.rule === 'balance' || d.rule === 'bottlenecks') && edge !== undefined) {
-    o.edge = edge;
+  const o: MoveOption = { rule: d.rule, points: hintPoints(d), cell: d.cell, lines: d.segments.filter((e) => !base.segments.has(e)), xs: d.xs.filter((e) => !base.xs.has(e)) };
+  const edge = o.lines[0] ?? o.xs[0];
+  if (isAreaRule(d.rule) && edge !== undefined) {
     o.cell = edgeCells(p, edge)[0];
     if (d.cells) o.area = d.cells.length;
   }
@@ -158,11 +156,17 @@ export function optionsText(options: MoveOption[]): string {
   return `${near.length} move${near.length === 1 ? '' : 's'}: ${parts.join(', ')}${harder ? ` (${harder} harder)` : ''}`;
 }
 
-/** A move in words, its tile named as the grid coordinates label it: "Continue at E3: 2 lines, 1 X (1 point)". */
+/**
+ * A move in words, its tiles named as the grid coordinates label them: "Continue at E3: 2 lines,
+ * 1 X (1 point)"; an area rule's by the border it marks first, "Checkerboard balance at D3–D4:
+ * 1 line, area of 24 tiles (4 points)".
+ */
 export function moveText(p: { w: number; h: number }, o: MoveOption): string {
   const tile = (c: number) => `${columnName(c % p.w)}${Math.floor(c / p.w) + 1}`;
-  const marks = [o.lines && `${o.lines} line${o.lines === 1 ? '' : 's'}`, o.xs && `${o.xs} X${o.xs === 1 ? '' : 's'}`, o.area && `area of ${o.area} tiles`].filter(Boolean).join(', ');
+  const n = (k: number, what: string) => k && `${k} ${what}${k === 1 ? '' : 's'}`;
+  const marks = [n(o.lines.length, 'line'), n(o.xs.length, 'X'), o.area && `area of ${o.area} tiles`].filter(Boolean).join(', ');
   const pts = o.points ? ` (${o.points} point${o.points === 1 ? '' : 's'})` : '';
-  const at = o.edge === undefined ? tile(o.cell) : edgeCells(p, o.edge).map(tile).join('–');
+  const edge = o.lines[0] ?? o.xs[0];
+  const at = isAreaRule(o.rule) && edge !== undefined ? edgeCells(p, edge).map(tile).join('–') : tile(o.cell);
   return `${ruleLabel(o.rule)} at ${at}: ${marks}${pts}`;
 }

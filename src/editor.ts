@@ -137,6 +137,8 @@ export class EditorView {
   private storage = new Storage();
   private logic: LogicState = { segments: new Set(), xs: new Set() };
   private logicFresh = new Set<number>();
+  /** A histogram bar hovered: the board before its step, every move it stands for drawn in the highlight colour. */
+  private histPreview: { segments: Set<number>; xs: Set<number>; marks: Set<number> } | null = null;
   private logicSteps = 0;
   private logicBad: number[] = [];
   /** The area the latest step is about. */
@@ -621,10 +623,9 @@ export class EditorView {
     const key = `${this.stepsKey}|${found.length}|${at}`;
     if (key === this.histKey) return;
     this.histKey = key;
-    const n = found.length;
     // Only the moves as easy as the easiest there. A one-shot's steps (no other moves worked out):
     // each bar full height, shaded by the step's own difficulty.
-    const moves = found.map((s) => (s.options ? nearEasiest(s.options) : [{ rule: s.rule, points: s.points, cell: 0, lines: 0, xs: 0 }]));
+    const moves = found.map((s) => (s.options ? nearEasiest(s.options) : [{ rule: s.rule, points: s.points, cell: 0, lines: [], xs: [] }]));
     const one = found.some((s) => !s.options);
     const max = Math.max(1, ...moves.map((m) => m.length));
     const bars = found.map((s, i) => {
@@ -643,7 +644,8 @@ export class EditorView {
         part.style.flexGrow = String(count);
         bar.append(part);
       }
-      // Hovered: every move it stands for. Tapped: the slider goes to its step.
+      // Hovered: every move it stands for, listed and drawn on the board. Tapped: the slider goes
+      // to its step.
       const tip = document.createElement('span');
       tip.className = 'hist-tip';
       const head = document.createElement('strong');
@@ -660,8 +662,30 @@ export class EditorView {
         tip.append(list);
       }
       bar.append(tip);
-      // Near the right end, the list opens leftwards so it stays on screen.
-      if (i >= n / 2) tip.classList.add('left');
+      bar.addEventListener('pointerenter', (ev) => {
+        if (ev.pointerType !== 'mouse') return;
+        const before = i ? found[i - 1] : null;
+        const segments = new Set(before ? before.segments : this.plan);
+        const xs = new Set(before?.xs);
+        // A one-shot's: its own step (no other moves worked out).
+        const marks = new Set(s.options ? options.flatMap((o) => [...o.lines, ...o.xs]) : s.fresh);
+        if (s.options) for (const o of options) (o.lines.forEach((e) => segments.add(e)), o.xs.forEach((e) => xs.add(e)));
+        else (s.segments.forEach((e) => segments.add(e)), s.xs.forEach((e) => xs.add(e)));
+        this.histPreview = { segments, xs, marks };
+        this.render();
+        // The list within the slider's width, centred on the bar where it fits (off the board).
+        const track = this.scrubHist.parentElement!.getBoundingClientRect();
+        tip.style.maxWidth = `${Math.min(320, track.width)}px`;
+        const b = bar.getBoundingClientRect();
+        const w = tip.getBoundingClientRect().width;
+        const left = Math.max(track.left, Math.min(track.right - w, b.left + b.width / 2 - w / 2));
+        tip.style.left = `${left - b.left}px`;
+      });
+      bar.addEventListener('pointerleave', () => {
+        if (!this.histPreview) return;
+        this.histPreview = null;
+        this.render();
+      });
       bar.addEventListener('click', () => {
         this.showSteps(i + 1);
         this.updateScrub();
@@ -1504,7 +1528,9 @@ export class EditorView {
     }
     const p = this.puzzle;
     // The logic helper's marks show until the next edit.
-    const logic = this.logicSteps > 0 || this.logicBad.length > 0;
+    // A hovered histogram bar's moves, in place of the logic shown.
+    const hp = this.histPreview;
+    const logic = !hp && (this.logicSteps > 0 || this.logicBad.length > 0);
     renderBoard(this.svg, p, {
       pad: padFor(p, true),
       showBorderTargets: this.tool === 'walls',
@@ -1520,9 +1546,9 @@ export class EditorView {
         this.simplifyGoal && this.removable
           ? { walls: this.removable.walls, blocked: new Set([...this.removable.blocked, ...this.removable.pairs.flat()]), goal: this.simplifyGoal }
           : undefined,
-      segments: this.logic.segments,
-      xMarks: logic ? this.logic.xs : undefined,
-      highlight: logic ? this.logicFresh : undefined,
+      segments: hp ? hp.segments : this.logic.segments,
+      xMarks: hp ? hp.xs : logic ? this.logic.xs : undefined,
+      highlight: hp ? hp.marks : logic ? this.logicFresh : undefined,
       focusCells: logic && this.logicFocus.size ? this.logicFocus : undefined,
       focusCheckerboard: this.logicFocusChecker,
       errorCells: logic && this.logicBad.length ? new Set(this.logicBad) : logic && this.logicTrial?.broken.size ? this.logicTrial.broken : undefined,
@@ -1530,7 +1556,7 @@ export class EditorView {
       tileFixes: this.fixes.size && this.logicBad.length ? this.fixes : undefined,
       loneHead: this.loneHead || undefined,
       suggestMoveEnds: this.logicBad.length ? new Map(this.fixMoveEnds.flatMap(({ end, status }) => (p.endpoints[end]?.kind === 'port' ? [[p.endpoints[end].port, status] as const] : []))) : undefined,
-      faint: this.faintLines.size ? this.faintLines : undefined,
+      faint: !hp && this.faintLines.size ? this.faintLines : undefined,
     });
     this.oneShotBtn.setAttribute('aria-pressed', String(!!p.oneShot));
     const canSuggest = this.tool === 'walls' || this.tool === 'tiles' || (this.tool === 'ends' && !!missingEnds(p));

@@ -1339,10 +1339,6 @@ img.icon {
   text-align: left;
   pointer-events: none;
 }
-.hist-tip.left {
-  left: auto;
-  right: 0;
-}
 .hist-tip ul {
   margin: 4px 0 0;
   padding-left: 1.1em;

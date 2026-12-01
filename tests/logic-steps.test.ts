@@ -21,16 +21,16 @@ describe('logicStep with options', () => {
 });
 
 describe('nearEasiest, optionsText and moveText', () => {
-  const o = (rule: 'continue' | 'corners' | 'bottlenecks', points: number, cell = 0) => ({ rule, points, cell, lines: 2, xs: 0 });
+  const o = (rule: 'continue' | 'corners' | 'bottlenecks', points: number) => ({ rule, points, cell: 0, lines: [1, 2], xs: [] });
   it('keeps the moves as easy as the easiest, and counts the rest as harder', () => {
     const options = [o('continue', 0), o('corners', 0), o('corners', 0), o('bottlenecks', 1)];
     expect(nearEasiest(options)).toHaveLength(3);
     expect(optionsText(options)).toBe('3 moves: Continue, Corners ×2 (1 harder)');
   });
-  it('names the tile as the grid coordinates do', () => {
-    expect(moveText({ w: 8, h: 8 }, { ...o('continue', 1, 8 * 2 + 4), xs: 1 })).toBe('Continue at E3: 2 lines, 1 X (1 point)');
-    // An area rule's: the border it marks (horizontal edge 0: A1–B1; vertical 56 + 4: E1–E2).
-    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: 1, edge: 0, area: 12 })).toBe('Bottlenecks at A1–B1: 1 line, area of 12 tiles (1 point)');
-    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: 1, edge: 56 + 4, area: 5 })).toBe('Bottlenecks at E1–E2: 1 line, area of 5 tiles (1 point)');
+  it('names a move by grid coordinates; an area move by the border it marks first', () => {
+    expect(moveText({ w: 8, h: 8 }, { ...o('continue', 1), cell: 8 * 2 + 4, xs: [9] })).toBe('Continue at E3: 2 lines, 1 X (1 point)');
+    // Horizontal edge 0: A1–B1; vertical 56 + 4: E1–E2.
+    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: [0], area: 12 })).toBe('Bottlenecks at A1–B1: 1 line, area of 12 tiles (1 point)');
+    expect(moveText({ w: 8, h: 8 }, { ...o('bottlenecks', 1), lines: [], xs: [56 + 4], area: 5 })).toBe('Bottlenecks at E1–E2: 1 X, area of 5 tiles (1 point)');
   });
 });
