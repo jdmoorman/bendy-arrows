@@ -656,7 +656,9 @@ export class EditorView {
       tip.append(head);
       if (s.options) {
         const alts = document.createElement('div');
-        alts.textContent = alt ? `${alt} alternative${alt === 1 ? '' : 's'}` : 'No alternatives';
+        // And the moves costing more points than the step's.
+        const harder = s.options.filter((o) => o.points > s.points).length;
+        alts.textContent = `${alt ? `${alt} alternative${alt === 1 ? '' : 's'}` : 'No alternatives'}, ${harder} harder`;
         tip.append(alts);
       }
       if (s.options) {
