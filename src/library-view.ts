@@ -31,7 +31,8 @@ const SECTIONS = [
 /**
  * The Library tab: your saved puzzles (never the shipped levels, unless you made one and added it
  * to a pack) as cards, like the Packs tab's, in two sections: classic and one-shot. Tap a card to
- * play, edit or delete it.
+ * edit it; hovering one shows a dot to highlight it and a button to delete it (always shown on a
+ * touch screen).
  */
 export class LibraryView {
   readonly el: HTMLElement;
@@ -48,9 +49,12 @@ export class LibraryView {
   private worker: Worker | null = null;
   private requested = new Set<string>();
   private body: HTMLElement;
+  /** Highlighted puzzles (by id), kept in this browser. */
+  private marks: Set<string>;
 
   constructor(private storage: Storage) {
     this.ratings = storage.loadRatings();
+    this.marks = storage.loadLibraryMarks();
     this.el = el('div', 'view library-view hidden');
     const top = el('div', 'lib-top');
     const save = el('button', 'btn', `${ICONS.save}<span>Save current</span>`);
@@ -255,7 +259,10 @@ export class LibraryView {
 
   /** A puzzle's card: its board, name, size and difficulty, and the pack it's in. */
   private card(r: LibRow): HTMLElement {
-    const t = el('button', 'pack-tile lib-card');
+    // (Not a button: it holds the highlight and delete buttons.)
+    const t = el('div', 'pack-tile lib-card');
+    t.tabIndex = 0;
+    t.setAttribute('role', 'button');
     t.dataset.code = r.code;
     if (r.code === this.currentCode) t.classList.add('current');
     if (r.solved) t.classList.add('solved');
@@ -274,7 +281,38 @@ export class LibraryView {
       t.append(pack);
     }
     t.setAttribute('aria-label', `${r.oneShot ? 'One-shot' : 'Classic'} puzzle, ${r.puzzle.w} by ${r.puzzle.h}${r.unique === false ? ', more than one solution' : ''}${r.solved ? ', solved' : ''}${r.pack ? `, in ${r.pack}` : ''}`);
-    t.addEventListener('click', () => this.openCard(r));
+    t.addEventListener('click', () => this.open(r));
+    t.addEventListener('keydown', (ev) => {
+      if (ev.target === t && (ev.key === 'Enter' || ev.key === ' ')) {
+        ev.preventDefault();
+        this.open(r);
+      }
+    });
+    const id = r.entry.id;
+    const remove = el('button', 'pack-tile-remove', ICONS.close);
+    remove.setAttribute('aria-label', 'Delete this puzzle');
+    remove.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (!confirm(`Delete this puzzle?${r.pack ? ` It stays a level in ${r.pack}.` : ''}`)) return;
+      this.storage.remove(id);
+      if (this.marks.delete(id)) this.storage.saveLibraryMarks(this.marks);
+      this.onDeleted?.(id);
+      this.refresh();
+    });
+    const mark = el('button', 'pack-tile-mark');
+    mark.setAttribute('aria-label', 'Highlight');
+    const showMark = () => {
+      t.classList.toggle('marked', this.marks.has(id));
+      mark.setAttribute('aria-pressed', String(this.marks.has(id)));
+    };
+    mark.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (!this.marks.delete(id)) this.marks.add(id);
+      this.storage.saveLibraryMarks(this.marks);
+      showMark();
+    });
+    t.append(remove, mark);
+    showMark();
     return t;
   }
 
@@ -289,32 +327,10 @@ export class LibraryView {
     return svg;
   }
 
-  /** A card tapped: play it, edit it, or delete it. */
-  private openCard(r: LibRow) {
-    const body = el('div', 'sheet-stack lib-card-sheet');
-    const meta = [r.entry.collection, r.pack ? `In the pack ${r.pack}` : ''].filter(Boolean).join(' · ');
-    if (meta) body.append(el('p', 'field-label', meta));
-    const row = el('div', 'lib-card-actions');
-    const play = el('button', 'btn primary', `${ICONS.play}<span>Play</span>`);
-    const edit = el('button', 'btn', `${ICONS.edit}<span>Edit</span>`);
-    const del = el('button', 'btn', `${ICONS.clear}<span>Delete</span>`);
-    row.append(play, edit, del);
-    body.append(row);
-    const sheet = openSheet(`${r.oneShot ? 'One-shot' : 'Classic'} ${r.puzzle.w}×${r.puzzle.h}`, body);
-    const open = (tab: 'play' | 'edit') => {
-      sheet.close();
-      const e = r.entry;
-      this.onOpen?.({ puzzle: decodePuzzle(r.code), progress: e.progress, id: e.id }, tab);
-    };
-    play.addEventListener('click', () => open('play'));
-    edit.addEventListener('click', () => open('edit'));
-    del.addEventListener('click', () => {
-      if (!confirm(`Delete this puzzle?${r.pack ? ` It stays a level in ${r.pack}.` : ''}`)) return;
-      sheet.close();
-      this.storage.remove(r.entry.id);
-      this.onDeleted?.(r.entry.id);
-      this.refresh();
-    });
+  /** A card tapped: edit it. */
+  private open(r: LibRow) {
+    const e = r.entry;
+    this.onOpen?.({ puzzle: decodePuzzle(r.code), progress: e.progress, id: e.id }, 'edit');
   }
 
   // --- Background ratings ---------------------------------------------------

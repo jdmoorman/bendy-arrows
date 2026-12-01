@@ -1091,15 +1091,12 @@ img.icon {
   width: 12px;
   height: 12px;
 }
-.lib-card-actions {
-  display: flex;
-  gap: var(--gap);
-}
-.lib-card-actions > .btn {
-  flex: 1;
-}
-.lib-card-actions > .btn:last-child {
-  color: var(--error);
+/* No hover on a touch screen: a card's highlight dot and delete button are always shown. */
+@media (hover: none) {
+  .lib-card .pack-tile-mark,
+  .lib-card .pack-tile-remove {
+    opacity: 1;
+  }
 }
 .lib-transfer {
   display: flex;

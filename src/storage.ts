@@ -66,6 +66,7 @@ export interface PackCacheEntry {
 const SHOW_SOLUTION_KEY = 'bendyarrows.showsolution.v1';
 const PLAYER_KEY = 'bendyarrows.player.v1';
 const PACK_MARKS_KEY = 'bendyarrows.packmarks.v1';
+const LIBRARY_MARKS_KEY = 'bendyarrows.librarymarks.v1';
 const PACK_FOLDED_KEY = 'bendyarrows.packfolded.v1';
 
 /** Per-device display preferences. */
@@ -298,6 +299,16 @@ export class Storage {
 
   savePackMarks(marks: Set<string>): void {
     this.write(PACK_MARKS_KEY, [...marks]);
+  }
+
+  /** The Library tab's highlighted puzzles, by id. */
+  loadLibraryMarks(): Set<string> {
+    const m = this.read<unknown>(LIBRARY_MARKS_KEY, []);
+    return new Set(Array.isArray(m) ? m.filter((x): x is string => typeof x === 'string') : []);
+  }
+
+  saveLibraryMarks(marks: Set<string>): void {
+    this.write(LIBRARY_MARKS_KEY, [...marks]);
   }
 
   /** The Packs tab's folded packs, by name. */
