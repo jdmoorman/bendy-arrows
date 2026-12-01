@@ -225,10 +225,10 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const status = el('p', 'field-label gen-status');
   const genBtn = el('button', 'btn primary', `${ICONS.step}<span>Generate</span>`);
 
-  const stopBtn = el('button', 'btn hidden', '<span>Stop</span>');
+  const stopBtn = el('button', 'btn hidden', `${ICONS.stop}<span>Stop</span>`);
   // Takes the build the status names (the best, else the nearest). Hovering it, focusing it
   // from the keyboard, or holding it down shows the board.
-  const acceptBtn = el('button', 'btn primary', '<span>Accept</span>') as HTMLButtonElement;
+  const acceptBtn = el('button', 'btn primary', `${ICONS.check}<span class="accept-label">Accept</span>`) as HTMLButtonElement;
   acceptBtn.type = 'button';
   const acceptWrap = el('div', 'near-link accept-wrap hidden');
   acceptWrap.append(acceptBtn);
@@ -251,7 +251,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
   const show = (s: Shown) => {
     shown = s;
     acceptBtn.disabled = false;
-    acceptBtn.querySelector('span')!.textContent = s.hit ? 'Accept' : 'Accept closest';
+    acceptBtn.querySelector('.accept-label')!.textContent = s.hit ? 'Accept' : 'Accept closest';
     acceptWrap.querySelector('.near-preview')?.remove();
     acceptWrap.append(nearPreview(decodePuzzle(s.b.code)));
     describe(s);
@@ -323,7 +323,7 @@ function generatorPane(ctx: NewPuzzleContext, sheet: Sheet): { el: HTMLElement; 
     busy(true);
     shown = latest = null;
     acceptWrap.querySelector('.near-preview')?.remove();
-    acceptBtn.querySelector('span')!.textContent = 'Accept';
+    acceptBtn.querySelector('.accept-label')!.textContent = 'Accept';
     acceptBtn.disabled = true;
     acceptWrap.classList.remove('hidden');
     const spin = el('span', 'spinner');

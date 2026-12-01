@@ -19,6 +19,7 @@ export const ICONS = {
   undo: icon('undo.svg'),
   redo: icon('redo.svg'),
   check: icon('check.svg'),
+  stop: icon('stop.svg'),
   clear: icon('clear.svg'),
   share: icon('share.svg'),
   save: icon('save.svg'),
