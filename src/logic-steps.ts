@@ -1,5 +1,7 @@
-import { applyStep, findHint, findStrokeHint, RULES, runLogic, runStroke, strokeFrom, TRIAL_RULE, trialPreview, type Contradiction, type LogicOptions, type LogicState, type RuleId } from './logic';
+import { hintPoints } from './difficulty';
+import { applyStep, deductions, findHint, findStrokeHint, RULES, runLogic, runStroke, strokeFrom, TRIAL_RULE, trialPreview, type Contradiction, type Deduction, type LogicOptions, type LogicState, type RuleId } from './logic';
 import { edgeCells, isOneShot, type Puzzle } from './model';
+import { columnName } from './render';
 
 /**
  * One press of the editor's Step: exactly what a Play hint would suggest (for a one-shot, the
@@ -19,14 +21,40 @@ export type LogicStep =
       checker: boolean;
       /** A trial's supposed lines, and the tiles where it breaks. */
       trial: { phantom: number[]; broken: number[] } | null;
-      /** The rule's name. */
+      /** The rule's name, its id, and the step's difficulty points. */
       label: string;
+      rule: RuleId;
+      points: number;
+      /**
+       * With `withOptions`: every move the rules find where the step was taken (it among them),
+       * by points then rule.
+       */
+      options?: MoveOption[];
     }
   | { kind: 'mistake'; cells: number[]; reason: string; fixCells?: number[] }
   | { kind: 'solved' }
   | { kind: 'none' };
 
-export function logicStep(p: Puzzle, logic: LogicState, rules: RuleId[], opts: LogicOptions): LogicStep {
+/** One move the rules find: its rule, difficulty points, tile, and the lines and X marks it adds. */
+export type MoveOption = { rule: RuleId; points: number; cell: number; lines: number; xs: number };
+
+/** A deduction as a move from `base`. */
+function moveOf(base: LogicState, d: Deduction): MoveOption {
+  return { rule: d.rule, points: hintPoints(d), cell: d.cell, lines: d.segments.filter((e) => !base.segments.has(e)).length, xs: d.xs.filter((e) => !base.xs.has(e)).length };
+}
+
+/** The moves as easy as the easiest: its difficulty points. */
+export function nearEasiest(options: MoveOption[]): MoveOption[] {
+  const min = Math.min(...options.map((o) => o.points));
+  return options.filter((o) => o.points === min);
+}
+
+/** The marks a deduction adds to `base`, as a key (moves that add the same marks are one move). */
+const marksKey = (base: LogicState, d: Deduction) =>
+  `${d.segments.filter((e) => !base.segments.has(e)).sort((a, b) => a - b)}|${d.xs.filter((e) => !base.xs.has(e)).sort((a, b) => a - b)}`;
+
+/** `logicStep`; `withOptions`: also every move the rules find there (see its `options`). */
+export function logicStep(p: Puzzle, logic: LogicState, rules: RuleId[], opts: LogicOptions, withOptions = false): LogicStep {
   const stroke = isOneShot(p) ? strokeFrom(p, logic.segments) : null;
   const hint = stroke ? findStrokeHint(p, stroke.lines, stroke.tiles[stroke.tiles.length - 1], opts, rules, logic.xs) : findHint(p, logic, rules, opts);
   if (hint.kind === 'mistake') return { kind: 'mistake', cells: hint.cells ?? [hint.cell], reason: hint.reason ?? hint.text, fixCells: hint.fixCells };
@@ -38,6 +66,25 @@ export function logicStep(p: Puzzle, logic: LogicState, rules: RuleId[], opts: L
   const after = applyStep(stroke ? { segments: stroke.lines, xs: logic.xs } : logic, { segments: d.segments, xs: d.xs, byRule: {}, solved: false });
   // A trial is about its border's two tiles (as in Play); its cells are where it breaks, shown in red.
   const focus = t ? edgeCells(p, d.xs[0] ?? d.segments[0]) : (d.cells ?? [d.cell]);
+  let options: MoveOption[] | undefined;
+  if (withOptions) {
+    // A one-shot's: from its stroke, the trial at its head (as its hints look).
+    const base = stroke ? { segments: stroke.lines, xs: logic.xs } : logic;
+    const head = stroke?.tiles[stroke.tiles.length - 1];
+    const seen = new Map<string, MoveOption>();
+    for (const x of deductions(p, base, rules, head === undefined ? opts : { ...opts, focus: head })) {
+      const k = marksKey(base, x);
+      const o = moveOf(base, x);
+      // The same marks by more than one rule: the cheapest.
+      const had = seen.get(k);
+      if (k !== '|' && (!had || o.points < had.points)) seen.set(k, o);
+    }
+    // The step itself (a one-shot's may be X marks no single rule finds alone).
+    const own = marksKey(base, d);
+    if (!seen.has(own)) seen.set(own, moveOf(base, d));
+    const rank = (r: RuleId) => [...RULES, TRIAL_RULE].findIndex((x) => x.id === r);
+    options = [...seen.values()].sort((a, b) => a.points - b.points || rank(a.rule) - rank(b.rule) || a.cell - b.cell);
+  }
   return {
     kind: 'step',
     segments: [...after.segments],
@@ -46,7 +93,10 @@ export function logicStep(p: Puzzle, logic: LogicState, rules: RuleId[], opts: L
     focus,
     checker: d.rule === 'balance',
     trial: t ? { phantom: t.phantom, broken: t.broken.filter((c) => !focus.includes(c)) } : null,
-    label: [...RULES, TRIAL_RULE].find((r) => r.id === d.rule)?.label ?? d.rule,
+    label: ruleLabel(d.rule),
+    rule: d.rule,
+    points: hintPoints(d),
+    options,
   };
 }
 
@@ -74,4 +124,29 @@ export function runAll(p: Puzzle, rules: RuleId[], start: LogicState, opts?: Log
     if (c) run.contradiction = { ...c, reason: `The stroke is stuck, and the rules find a problem elsewhere on the board. ${c.reason}` };
   }
   return { segments: [...run.state.segments], xs: [...run.state.xs], rounds: run.rounds, solved: run.solved, contradiction: run.contradiction, faint };
+}
+
+/** A rule's name. */
+export function ruleLabel(r: RuleId): string {
+  return [...RULES, TRIAL_RULE].find((x) => x.id === r)?.label ?? r;
+}
+
+/**
+ * A step's moves in words, those as easy as the easiest (see nearEasiest): "7 moves:
+ * Continue ×4, Corners ×2, Bottlenecks (3 harder)".
+ */
+export function optionsText(options: MoveOption[]): string {
+  const near = nearEasiest(options);
+  const by = new Map<RuleId, number>();
+  for (const o of near) by.set(o.rule, (by.get(o.rule) ?? 0) + 1);
+  const parts = [...by].map(([r, n]) => (n > 1 ? `${ruleLabel(r)} ×${n}` : ruleLabel(r)));
+  const harder = options.length - near.length;
+  return `${near.length} move${near.length === 1 ? '' : 's'}: ${parts.join(', ')}${harder ? ` (${harder} harder)` : ''}`;
+}
+
+/** A move in words, its tile named as the grid coordinates label it: "Continue at E3: 2 lines, 1 X (1 point)". */
+export function moveText(p: { w: number }, o: MoveOption): string {
+  const marks = [o.lines && `${o.lines} line${o.lines === 1 ? '' : 's'}`, o.xs && `${o.xs} X${o.xs === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+  const pts = o.points ? ` (${o.points} point${o.points === 1 ? '' : 's'})` : '';
+  return `${ruleLabel(o.rule)} at ${columnName(o.cell % p.w)}${Math.floor(o.cell / p.w) + 1}: ${marks}${pts}`;
 }

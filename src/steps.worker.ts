@@ -16,7 +16,7 @@ ctx.onmessage = (ev: MessageEvent<StepsRequest>) => {
   const p = decodePuzzle(code);
   let logic = { segments: new Set(segments), xs: new Set<number>() };
   for (let i = 0; i <= 4 * edgeCount(p); i++) {
-    const step = logicStep(p, logic, rules, opts);
+    const step = logicStep(p, logic, rules, opts, true);
     ctx.postMessage({ step, done: step.kind !== 'step' } satisfies StepsMessage);
     if (step.kind !== 'step') return;
     logic = { segments: new Set(step.segments), xs: new Set(step.xs) };

@@ -29,7 +29,7 @@ import {
 import { CELL, padFor, renderBoard } from './render';
 import { missingEnds } from './rules';
 import type { LogicReply, LogicRequest } from './logic.worker';
-import { logicStep, type LogicStep, type RunAllResult } from './logic-steps';
+import { logicStep, moveText, nearEasiest, optionsText, type LogicStep, type RunAllResult } from './logic-steps';
 import type { StepsMessage, StepsRequest } from './steps.worker';
 import { logicContradiction, HINT_ORDER, STROKE_HINT_ORDER, runLogic, type LogicCheck, type LogicOptions, type LogicState, type RuleId } from './logic';
 import { Storage } from './storage';
@@ -162,6 +162,9 @@ export class EditorView {
   private stepsWorker: Worker | null = null;
   private scrub!: HTMLInputElement;
   private scrubCount!: HTMLElement;
+  private scrubHist!: HTMLElement;
+  /** The steps the histogram was drawn for, and the one marked. */
+  private histKey = '';
   private stepBtn!: HTMLButtonElement;
   private resetBtn!: HTMLButtonElement;
   /**
@@ -235,7 +238,10 @@ export class EditorView {
             <button class="btn stacked" data-logic="fast" title="Run all: apply every rule until stuck (tap again to stop)">${ICONS.fastForward}<span>Run all</span></button>
           </div>
           <div class="toolbar-row scrub-row">
-            <input type="range" class="logic-scrub" min="0" max="0" value="0" step="1" aria-label="Steps of the solution">
+            <div class="scrub-track">
+              <div class="scrub-hist" aria-hidden="true"></div>
+              <input type="range" class="logic-scrub" min="0" max="0" value="0" step="1" aria-label="Steps of the solution">
+            </div>
             <span class="scrub-count"></span>
           </div>
         </details>
@@ -320,6 +326,7 @@ export class EditorView {
     this.logicBackBtn.addEventListener('click', () => this.stepLogicBack());
     this.scrub = q<HTMLInputElement>('.logic-scrub');
     this.scrubCount = q<HTMLElement>('.scrub-count');
+    this.scrubHist = q<HTMLElement>('.scrub-hist');
     this.scrub.addEventListener('input', () => this.showSteps(Number(this.scrub.value)));
     this.runAllBtn = q<HTMLButtonElement>('[data-logic=fast]');
     this.runAllBtn.addEventListener('click', () => (this.runAll ? this.cancelRunAll() : this.fastForwardLogic()));
@@ -510,7 +517,8 @@ export class EditorView {
       this.logicFocusChecker = step.checker;
       this.logicTrial = step.trial && { phantom: new Set(step.trial.phantom), broken: new Set(step.trial.broken) };
       this.logicSteps = n;
-      this.logicNote = `Step ${n} · ${step.label}`;
+      const pts = step.points ? `, ${step.points} point${step.points === 1 ? '' : 's'}` : '';
+      this.logicNote = `Step ${n} · ${step.label}${pts}${step.options ? ` · ${optionsText(step.options)}` : ''}`;
     }
     this.render();
   }
@@ -578,6 +586,7 @@ export class EditorView {
     this.scrub.value = String(at);
     this.scrub.disabled = n === 0;
     this.scrubCount.textContent = `${at} / ${n}${this.stepsDone ? '' : '…'}`;
+    this.drawHist(at);
     // At the slider's end there are no more steps to take (solved, stuck or a mistake).
     const end = this.stepsDone && at >= n;
     this.stepBtn.disabled = end;
@@ -585,6 +594,62 @@ export class EditorView {
     this.runAllBtn.disabled = end && !this.runAll;
     // Nothing to reset: no steps taken, and no lines drawn with the Desired solution tool.
     this.resetBtn.disabled = this.logicHistory.length === 0 && this.logicSteps === 0 && this.plan.size === 0;
+  }
+
+  /**
+   * Over the slider: a bar for each step, between the places before and after it, as tall as the
+   * moves the rules found there (log scale: many early, few late), stacked from the cheapest
+   * (lightest) to the dearest (darkest) by difficulty points. The step shown is marked.
+   */
+  private drawHist(at: number) {
+    const found = this.steps.filter((x): x is Extract<LogicStep, { kind: 'step' }> => x.kind === 'step');
+    const key = `${this.stepsKey}|${found.length}|${at}`;
+    if (key === this.histKey) return;
+    this.histKey = key;
+    const n = found.length;
+    // Only the moves as easy as the easiest there.
+    const moves = found.map((s) => nearEasiest(s.options ?? []));
+    const max = Math.max(1, ...moves.map((m) => m.length));
+    const bars = found.map((s, i) => {
+      const options = moves[i];
+      const bar = document.createElement('button');
+      bar.type = 'button';
+      bar.tabIndex = -1;
+      bar.className = `hist-bar${i + 1 === at ? ' now' : ''}`;
+      bar.style.left = `${(100 * i) / n}%`;
+      bar.style.width = `${100 / n}%`;
+      bar.style.height = `${(100 * Math.log1p(options.length)) / Math.log1p(max)}%`;
+      // Cheapest at the bottom: each difficulty its share of the bar.
+      const by = new Map<number, number>();
+      for (const o of options) by.set(o.points, (by.get(o.points) ?? 0) + 1);
+      for (const [pts, count] of [...by].sort((a, b) => b[0] - a[0])) {
+        const part = document.createElement('span');
+        part.className = `hist-part p${pts}`;
+        part.style.flexGrow = String(count);
+        bar.append(part);
+      }
+      // Hovered: every move it stands for. Tapped: the slider goes to its step.
+      const tip = document.createElement('span');
+      tip.className = 'hist-tip';
+      const head = document.createElement('strong');
+      head.textContent = `Step ${i + 1}: ${s.label}. ${optionsText(s.options ?? [])}`;
+      const list = document.createElement('ul');
+      for (const o of options) {
+        const li = document.createElement('li');
+        li.textContent = moveText(this.puzzle, o);
+        list.append(li);
+      }
+      tip.append(head, list);
+      bar.append(tip);
+      // Near the right end, the list opens leftwards so it stays on screen.
+      if (i >= n / 2) tip.classList.add('left');
+      bar.addEventListener('click', () => {
+        this.showSteps(i + 1);
+        this.updateScrub();
+      });
+      return bar;
+    });
+    this.scrubHist.replaceChildren(...bars);
   }
 
   /** Run every rule (the hints') until they find nothing more, as one step, in a worker (it can take a while). */
