@@ -1,6 +1,6 @@
 //! Difficulty points, as src/difficulty.ts.
 
-use crate::logic::{apply, find_hint, find_stroke_hint, small_balance, stroke_from, Ded, Hint, LogicState, Opts, Rule, HINT_ORDER, STROKE_HINT_ORDER};
+use crate::logic::{apply, find_hint, find_stroke_hint, stroke_from, Ded, Hint, LogicState, Opts, Rule, HINT_ORDER, STROKE_HINT_ORDER};
 use crate::model::Puzzle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,13 +57,8 @@ pub fn hint_points(d: &Ded) -> u32 {
         Rule::NoSeal | Rule::Bottlenecks => 1,
         Rule::LoopDodge => 2,
         Rule::Trial => 4,
-        Rule::Balance => {
-            if small_balance(d) {
-                2
-            } else {
-                4
-            }
-        }
+        // An area of up to 7 tiles 2, a bigger one 4, and 2 more for drawing a second line.
+        Rule::Balance => (if d.cells.as_ref().map_or(0, |c| c.len()) <= 7 { 2 } else { 4 }) + if d.segs.len() >= 2 { 2 } else { 0 },
         _ => 0,
     }
 }

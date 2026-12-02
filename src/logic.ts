@@ -942,7 +942,7 @@ export const HINT_ORDER: RuleId[] = ['continue', 'corners', 'passages', 'noLoops
  * checkerboard rules (all but the small steps: see smallBalance and findStrokeHint).
  */
 export const STROKE_HINT_ORDER: RuleId[] = [...HINT_ORDER.filter((r) => r !== 'balance'), 'trial', 'balance'];
-/** A small Checkerboard step: an area of up to 7 tiles drawing at most one line (2 points; one-shots take it before the trial). */
+/** A small Checkerboard step: an area of up to 7 tiles drawing at most one line (2 points, the fewest; one-shots take it before the trial). */
 export function smallBalance(d: Deduction): boolean {
   return d.rule === 'balance' && (d.cells?.length ?? 0) <= 7 && d.segments.length <= 1;
 }
