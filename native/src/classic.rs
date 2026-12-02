@@ -182,6 +182,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         return None;
     }
     let ends = p.endpoint_cells();
+    let fresh = LogicState::default();
     let (mut hc, mut st) = run(&p);
     why(seed, &format!("start: {} lines, {} points, stuck {} {}", st.segs.len(), hc.points, hc.stuck, crate::codec::encode(&p, 0)));
     for _ in 0..2 * p.edge_count() {
@@ -199,14 +200,16 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         let mut singles: Vec<Change> = vec![];
         if let Some(el) = &o.elements {
             // The spots clear of the board's obstacles (and, unless they may touch, of their
-            // corners), off the ends and the lines drawn.
+            // corners), off the ends. Lines drawn don't count: each try rates the board afresh
+            // (with few tiles left undrawn late in a build, a whole element seldom fits between
+            // them).
             let taken = board_points(&p);
             singles.extend(
                 (0..pieces.len())
                     .filter(|&i| {
                         let pc = &pieces[i];
-                        pc.tiles.iter().all(|&c| !p.blocked.has(c) && deg[c] == 0 && !ends.contains(&c))
-                            && pc.walls.iter().all(|&e| p.usable(e) && !st.segs.has(e))
+                        pc.tiles.iter().all(|&c| !p.blocked.has(c) && !ends.contains(&c))
+                            && pc.walls.iter().all(|&e| p.usable(e))
                             && (el.touch || pc.points.iter().all(|&x| !taken[x]))
                     })
                     .map(Change::Piece),
@@ -243,10 +246,10 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
                 }
                 c.apply(&mut q, &keep, &pieces);
             }
-            if o.elements.is_some() && !open_ok(&q, &done, &ends) {
+            if o.elements.is_some() && !open_ok(&q, &vec![false; n], &ends) {
                 return None;
             }
-            if !alive(&q, &st) {
+            if !alive(&q, if o.elements.is_some() { &fresh } else { &st }) {
                 return None;
             }
             let (q_hc, q_st) = run(&q);
@@ -367,7 +370,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
             best = prefer::choose(&offs, o.max).map(|i| rated.swap_remove(i));
         }
         let Some((q, q_hc, q_st, _, _)) = best else {
-            why(seed, &format!("no placement at {} lines, {} points", st.segs.len(), hc.points));
+            why(seed, &format!("no placement at {} lines, {} points {}", st.segs.len(), hc.points, crate::codec::encode(&p, 0)));
             return None;
         };
         why(seed, &format!("step: {} lines, {} points {}", q_st.segs.len(), q_hc.points, crate::codec::encode(&q, 0)));

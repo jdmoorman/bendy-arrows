@@ -108,7 +108,8 @@ fn usage() -> ! {
       --taken FILES    comma-separated lists of levels whose families are skipped
       --out FILE
 
-  every command takes --threads N (default: all cores)"
+  every command takes --threads N (default: all cores); the searches (gen, strokes, tile-strokes,
+  oneshot, classic) take --tries N: stop after trying N seeds, found or not"
     );
     std::process::exit(2);
 }
@@ -305,7 +306,7 @@ fn cmd_gen(a: &Args) {
     let seed0: u64 = a.num("seed").unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 % 1_000_000_000);
     let count: Option<u64> = a.num("count");
     let sink = Sink::new(a.get("out"));
-    pool::search(a.threads(), seed0, count, |seed| {
+    pool::search(a.threads(), seed0, count, a.num("tries"), |seed| {
         let opts = GenOpts { seed, ..base.clone() };
         let r = generate(&opts, &|| false)?;
         if !opts.difficulties.is_empty() && !opts.difficulties.contains(&r.difficulty) {
@@ -342,7 +343,7 @@ fn cmd_strokes(a: &Args) {
     }
     let black: Option<f64> = a.num("black");
     let sink = Sink::new(a.get("out"));
-    pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
+    pool::search(a.threads(), seed0(a), a.num("count"), a.num("tries"), |seed| {
         let (w, h) = sizes[seed as usize % sizes.len()];
         let b = black.unwrap_or([0.0, 0.0, 0.03, 0.06][(seed >> 5) as usize % 4]);
         let greedy = if a.has("greedy") { true } else if a.has("random") { false } else { (seed >> 7) % 4 != 0 };
@@ -375,7 +376,7 @@ fn cmd_tile_strokes(a: &Args) {
     }
     let seen = std::sync::Mutex::new(model::FxSet::<String>::default());
     let sink = Sink::new(a.get("out"));
-    pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
+    pool::search(a.threads(), seed0(a), a.num("count"), a.num("tries"), |seed| {
         let (w, h) = sizes[seed as usize % sizes.len()];
         let opts = GenOpts {
             w,
@@ -504,7 +505,7 @@ fn cmd_oneshot(a: &Args) {
     }
     let o = OneOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), cap: a.has("cap"), marginal: a.has("marginal"), move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a), any: a.has("any") };
     let sink = Sink::new(a.get("out"));
-    pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
+    pool::search(a.threads(), seed0(a), a.num("count"), a.num("tries"), |seed| {
         let r = one_shot(&o, seed)?;
         let q = model::tall(&r.puzzle);
         let code = codec::encode(&q, r.tier.level());
@@ -648,7 +649,7 @@ fn cmd_classic(a: &Args) {
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),
         move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a), any: a.has("any"), elements };
     let sink = Sink::new(a.get("out"));
-    pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
+    pool::search(a.threads(), seed0(a), a.num("count"), a.num("tries"), |seed| {
         let r = classic(&o, seed)?;
         let q = model::tall(&r.puzzle);
         Some(format!(

@@ -27,8 +27,8 @@ pub fn map<T: Send, R: Send>(threads: usize, items: Vec<T>, f: impl Fn(T) -> R +
 }
 
 /// Try seeds `seed0`, `seed0 + 1`, … on every thread; each find goes to `found` as soon as it
-/// is made. Stops after `count` finds (never, if None).
-pub fn search(threads: usize, seed0: u64, count: Option<u64>, f: impl Fn(u64) -> Option<String> + Sync, found: impl Fn(&str) + Sync) {
+/// is made. Stops after `count` finds (never, if None), or once `tries` seeds have been tried.
+pub fn search(threads: usize, seed0: u64, count: Option<u64>, tries: Option<u64>, f: impl Fn(u64) -> Option<String> + Sync, found: impl Fn(&str) + Sync) {
     let next = AtomicU64::new(seed0);
     let finds = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
@@ -39,6 +39,9 @@ pub fn search(threads: usize, seed0: u64, count: Option<u64>, f: impl Fn(u64) ->
                 .spawn_scoped(s, || {
                     while !stop.load(Ordering::Relaxed) {
                         let seed = next.fetch_add(1, Ordering::Relaxed);
+                        if tries.is_some_and(|t| seed >= seed0 + t) {
+                            break;
+                        }
                         let Some(line) = f(seed) else { continue };
                         let k = finds.fetch_add(1, Ordering::SeqCst) as u64 + 1;
                         if count.is_some_and(|c| k > c) {
