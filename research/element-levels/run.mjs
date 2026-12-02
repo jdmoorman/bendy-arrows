@@ -1,7 +1,10 @@
 // Classic levels built from one palette element at a time (turned and mirrored freely):
-//   node research/element-levels/run.mjs [--palettes walls,tiles,mixed] [--sizes 6,7,8,9,10]
-//     [--tries 20] [--jobs 10] [--only ID,ID…]
-// For each fine element and size, `ba classic --difficulty veryhard --build max` tries
+//   node research/element-levels/run.mjs [--palettes walls,tiles,mixed] [--shapes 5]
+//     [--sizes 6,7,8,9,10] [--tries 20] [--jobs 10] [--only ID,ID…]
+// Each fine element gets --shapes board shapes picked at random (the same ones on a rerun) from
+// widths and heights 5 to 10, width at most height (a wide board is a tall one turned); with
+// --sizes, those square sizes instead. For each element and shape,
+// `ba classic --difficulty veryhard --build max` tries
 // --tries seeds (the builds land on every difficulty up to their best). Each build's levels go
 // to research/out/element-levels/levels.jsonl as it finishes, with the element and size; a
 // rerun skips the builds already done (research/out/element-levels/done.txt). The progress bar
@@ -21,7 +24,8 @@ const opt = (name, def) => {
   return i < 0 ? def : args[i + 1];
 };
 const palettes = opt('palettes', 'walls,tiles,mixed').split(',');
-const sizes = opt('sizes', '6,7,8,9,10').split(',').map(Number);
+const sizes = opt('sizes', '') ? opt('sizes', '').split(',').map((n) => `${n}x${n}`) : null;
+const shapes = +opt('shapes', 5);
 const tries = +opt('tries', 20);
 const jobs = +opt('jobs', cpus().length);
 const only = opt('only', '') ? new Set(opt('only', '').split(',')) : null;
@@ -31,18 +35,37 @@ const fine = (s) => s.a === 'ok' || s.b === 'ok';
 const els = (s) => s.els ?? (s.cells ? s.cells.map(([x, y]) => [2 * x + 1, 2 * y + 1]) : s.segs.map(([a, b, c, d]) => [a + c, b + d]));
 const idOf = (pal, s) => (pal === 'mixed' ? `${s.g}-${s.id}` : `${pal[0]}${s.n}-${s.id}`);
 
+// Every tall shape, and a few of them per element, picked by a generator seeded from its id.
+const tall = [];
+for (let h = 5; h <= 10; h++) for (let w = 5; w <= h; w++) tall.push(`${w}x${h}`);
+function shapesOf(id) {
+  let x = [...id].reduce((a, ch) => Math.imul(a ^ ch.charCodeAt(0), 16777619), 2166136261) >>> 0;
+  const rnd = () => ((x = (Math.imul(x ^ (x >>> 15), 2246822507) + 0x9e3779b9) >>> 0) / 2 ** 32);
+  const pool = [...tall];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, shapes);
+}
+const area = (s) => s.split('x').reduce((a, b) => a * b);
+
 const done = new Set(existsSync(out + 'done.txt') ? readFileSync(out + 'done.txt', 'utf8').split('\n').filter(Boolean) : []);
 const todo = [];
 for (const pal of palettes)
   for (const s of D[pal].filter(fine)) {
     const id = idOf(pal, s);
     if (only && !only.has(id)) continue;
-    for (const n of sizes) if (!done.has(`${id} ${n}`)) todo.push({ pal, id, n, els: JSON.stringify(els(s)) });
+    // Square runs (--sizes) are marked done as `id n`, as before.
+    for (const size of sizes ?? shapesOf(id)) {
+      const key = sizes ? `${id} ${size.split('x')[0]}` : `${id} ${size}`;
+      if (!done.has(key)) todo.push({ pal, id, size, key, els: JSON.stringify(els(s)) });
+    }
   }
 
 // A palette at a time (walls, then tiles, then mixed), smallest boards first so results come
 // early.
-todo.sort((a, b) => palettes.indexOf(a.pal) - palettes.indexOf(b.pal) || a.n - b.n);
+todo.sort((a, b) => palettes.indexOf(a.pal) - palettes.indexOf(b.pal) || area(a.size) - area(b.size));
 const total = todo.length;
 let finished = 0;
 let levels = 0;
@@ -61,7 +84,7 @@ bar();
 
 function build(job) {
   return new Promise((resolve) => {
-    const p = spawn(`${root}native/target/release/ba`, ['classic', '--size', `${job.n}x${job.n}`, '--difficulty', 'veryhard', '--build', 'max', '--elements', job.els, '--rotate', '--reflect', '--tries', String(tries), '--seed', '1', '--threads', '1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const p = spawn(`${root}native/target/release/ba`, ['classic', '--size', job.size, '--difficulty', 'veryhard', '--build', 'max', '--elements', job.els, '--rotate', '--reflect', '--tries', String(tries), '--seed', '1', '--threads', '1'], { stdio: ['ignore', 'pipe', 'ignore'] });
     // Each level written as soon as it's found.
     let text = '';
     p.stdout.on('data', (d) => {
@@ -74,7 +97,7 @@ function build(job) {
     });
     p.on('exit', (code) => {
       // A killed build isn't done: a rerun builds it again.
-      if (code === 0) appendFileSync(out + 'done.txt', `${job.id} ${job.n}\n`);
+      if (code === 0) appendFileSync(out + 'done.txt', `${job.key}\n`);
       finished++;
       resolve();
     });
