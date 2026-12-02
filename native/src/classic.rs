@@ -4,6 +4,7 @@
 //! points come nearest the target's share for the lines drawn by then. Done when the hints solve
 //! the board, so it has one solution.
 
+use crate::elements::{board_points, open_ok, placements, Element, Piece};
 use crate::difficulty::{difficulty_of, hint_run, Difficulty, HintCount};
 use crate::generator::{port_for, Rng};
 use crate::prefer::{self, Prefer, NEAR};
@@ -42,6 +43,19 @@ pub struct ClassicOpts {
     /// No aim: each step the placement making the most of `prefer` (of `prefer::ANY` that draw
     /// further; else the first), whatever its points, and no tuning.
     pub any: bool,
+    /// Put these on whole instead of single black tiles and walls (`place` is then not used),
+    /// and no tuning after.
+    pub elements: Option<Elements>,
+}
+
+/// The shapes a build puts on whole (see `crate::elements`).
+#[derive(Clone, Debug)]
+pub struct Elements {
+    /// Each shape in every way it may be turned or mirrored.
+    pub shapes: Vec<Element>,
+    /// Whether an element may touch (share a grid corner with) another or a fixed obstacle; the
+    /// frame it may touch anyway.
+    pub touch: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,12 +78,22 @@ pub struct ClassicResult {
 enum Change {
     Black(usize),
     Wall(usize),
+    /// An element at one of its spots (an index into the build's pieces).
+    Piece(usize),
 }
 
 impl Change {
     /// The change made (walls in `keep` stay).
-    fn apply(self, p: &mut Puzzle, keep: &OSet) {
+    fn apply(self, p: &mut Puzzle, keep: &OSet, pieces: &[Piece]) {
         match self {
+            Change::Piece(i) => {
+                for &c in &pieces[i].tiles {
+                    Change::Black(c).apply(p, keep, pieces);
+                }
+                for &e in &pieces[i].walls {
+                    p.walls.insert(e);
+                }
+            }
             Change::Black(c) => {
                 // Walls beside a black tile do nothing: they go with it.
                 p.blocked.insert(c);
@@ -103,6 +127,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
     let keep = o.fixed.as_ref().map_or_else(OSet::new, |f| f.walls.clone());
     let n = p.n();
     let (lo, hi) = aim_band(o.target, o.range);
+    let pieces: Vec<Piece> = o.elements.as_ref().map_or_else(Vec::new, |el| placements(&p, &el.shapes));
     let total = if o.aim_top { hi } else { lo + rand.below((hi - lo + 1) as usize) as u32 };
     // The ends: two open tiles on the frame, on a board that still has a path between them. A
     // path through every open tile alternates checkerboard colours, so (light open tiles - dark
@@ -172,10 +197,24 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         }
         let done: Vec<bool> = (0..n).map(|c| deg[c] >= if ends.contains(&c) { 1 } else { 2 }).collect();
         let mut singles: Vec<Change> = vec![];
-        if matches!(o.place, Place::Black | Place::Both) {
+        if let Some(el) = &o.elements {
+            // The spots clear of the board's obstacles (and, unless they may touch, of their
+            // corners), off the ends and the lines drawn.
+            let taken = board_points(&p);
+            singles.extend(
+                (0..pieces.len())
+                    .filter(|&i| {
+                        let pc = &pieces[i];
+                        pc.tiles.iter().all(|&c| !p.blocked.has(c) && deg[c] == 0 && !ends.contains(&c))
+                            && pc.walls.iter().all(|&e| p.usable(e) && !st.segs.has(e))
+                            && (el.touch || pc.points.iter().all(|&x| !taken[x]))
+                    })
+                    .map(Change::Piece),
+            );
+        } else if matches!(o.place, Place::Black | Place::Both) {
             singles.extend((0..n).filter(|&c| !p.blocked.has(c) && deg[c] == 0 && !ends.contains(&c) && Fixed::black_allowed(&o.fixed, c)).map(Change::Black));
         }
-        if matches!(o.place, Place::Walls | Place::Both) {
+        if o.elements.is_none() && matches!(o.place, Place::Walls | Place::Both) {
             singles.extend((0..p.edge_count()).filter(|&e| p.usable(e) && !st.segs.has(e) && !st.xs.has(e)).map(Change::Wall));
         }
         rand.shuffle(&mut singles);
@@ -185,10 +224,12 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         let tilt = |c: usize| if light(c) { 1 } else { -1 };
         let balance: i32 = (0..n).filter(|&c| !p.blocked.has(c)).map(tilt).sum();
         let need = ends.iter().filter(|&&c| light(c)).count() as i32 - 1;
-        let balanced = |changes: &[Change]| {
-            let d: i32 = changes.iter().map(|&c| if let Change::Black(x) = c { -tilt(x) } else { 0 }).sum();
-            balance + d == need
+        let shift = |c: Change| match c {
+            Change::Black(x) => -tilt(x),
+            Change::Wall(_) => 0,
+            Change::Piece(i) => -pieces[i].tiles.iter().map(|&x| tilt(x)).sum::<i32>(),
         };
+        let balanced = |changes: &[Change]| balance + changes.iter().map(|&c| shift(c)).sum::<i32>() == need;
         // The board after changes, rated until the hints stop, and how far its points are off
         // the target's share; None if the hints draw no further.
         let try_changes = |changes: &[Change]| -> Option<(Puzzle, HintCount, LogicState, f64, f64)> {
@@ -197,9 +238,13 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
                 match c {
                     Change::Black(x) if q.blocked.has(x) || !black_ok(&q, x, &done, &ends) => return None,
                     Change::Wall(e) if !q.usable(e) => return None,
+                    Change::Piece(i) if pieces[i].tiles.iter().any(|&x| q.blocked.has(x)) || pieces[i].walls.iter().any(|&e| !q.usable(e)) => return None,
                     _ => {}
                 }
-                c.apply(&mut q, &keep);
+                c.apply(&mut q, &keep, &pieces);
+            }
+            if o.elements.is_some() && !open_ok(&q, &done, &ends) {
+                return None;
             }
             if !alive(&q, &st) {
                 return None;
@@ -262,7 +307,36 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         // Pairs: a black tile only goes on with another (or a wall) to keep the colours
         // balanced, so those compete with the single clues; any pair when no single one draws
         // further.
-        if !hit && singles.len() >= 2 {
+        if !hit && o.elements.is_some() {
+            // Pairs of elements that only together keep the colours balanced (one with an odd
+            // count of black tiles needs another), not touching each other unless allowed:
+            // picked at random until `pair_budget` of them let the hints draw further.
+            let touch = o.elements.as_ref().unwrap().touch;
+            let odd: Vec<Change> = singles.iter().copied().filter(|&c| shift(c) != 0).collect();
+            let mut left = o.pair_budget;
+            for _ in 0..if odd.is_empty() { 0 } else { 40 * o.pair_budget } {
+                if left == 0 {
+                    break;
+                }
+                let a = rand.pick(&odd);
+                let mates: Vec<Change> = odd.iter().copied().filter(|&b| shift(a) + shift(b) == 0).collect();
+                if mates.is_empty() {
+                    continue;
+                }
+                let b = rand.pick(&mates);
+                let (Change::Piece(i), Change::Piece(j)) = (a, b) else { unreachable!() };
+                if i == j || pieces[i].touches(&pieces[j]) && !touch {
+                    continue;
+                }
+                let cand = try_changes(&[a, b]);
+                if cand.is_some() {
+                    left -= 1;
+                }
+                if consider(cand, &mut best, &mut rated, &mut nears) {
+                    break;
+                }
+            }
+        } else if !hit && singles.len() >= 2 {
             let any = best.is_none() && rated.is_empty();
             let mut pairs: Vec<(usize, usize)> = vec![];
             for i in 0..singles.len() {
@@ -306,7 +380,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
         return None;
     }
     why(seed, &format!("built {} ends {:?}", crate::codec::encode(&p, 0), p.endpoints));
-    if !o.any && matches!(o.place, Place::Walls | Place::Both) {
+    if !o.any && o.elements.is_none() && matches!(o.place, Place::Walls | Place::Both) {
         (p, hc) = tune(p, hc, st, (lo, hi), &keep, o.move_budget, &mut rand, seed);
     }
     Some(ClassicResult { points: hc.points, tier: difficulty_of(&hc), puzzle: p })

@@ -83,6 +83,17 @@ fn usage() -> ! {
                        per line drawn, or points gained per line gained (default marginal with
                        walls, which tuning needs, else total)
       --move-budget N  wall moves tried in a tuning round when no single wall helps (default 300)
+      --elements E     put on whole elements instead of single clues (--place not used, default
+                       --build share, no tuning): E is a file, one element per line, or elements
+                       split by ';'; each is the first [[x,y],…] on its line in doubled
+                       coordinates (a tile (2x+1, 2y+1), walls between), as the palette search
+                       writes them (research/out/mixed-palette-*.txt) and
+                       research/elements.mjs prints them from the palettes' ids
+      --rotate         let elements be turned (quarter, half, three-quarter turns)
+      --reflect        let elements be mirrored (left-right, top-bottom, both diagonals); with
+                       --rotate, all 8 ways
+      --touch          let an element share a side or corner with another or with a fixed
+                       obstacle (by default none does; the frame it may touch anyway)
       --fixed CODE, --black-near-fixed, --keep-ends, --points  as oneshot
       --count, --seed, --out as gen
   show [codes…]        draw puzzles as text: ### black tiles, | and --- walls, arrows the ends
@@ -589,6 +600,29 @@ fn cmd_show(a: &Args) {
     }
 }
 
+/// --elements with --rotate and --reflect: every way each element may go, or None.
+fn elements_of(a: &Args) -> Option<classic::Elements> {
+    let spec = a.get("elements")?;
+    let text = std::fs::read_to_string(spec).unwrap_or_else(|_| spec.replace(';', "\n"));
+    let mut shapes: Vec<bendy_native::elements::Element> = vec![];
+    for line in text.lines().filter(|l| l.contains("[[")) {
+        let e = bendy_native::elements::Element::parse(line).unwrap_or_else(|err| {
+            eprintln!("--elements: {err}");
+            std::process::exit(2);
+        });
+        for v in e.variants(a.has("rotate"), a.has("reflect")) {
+            if !shapes.contains(&v) {
+                shapes.push(v);
+            }
+        }
+    }
+    if shapes.is_empty() {
+        eprintln!("--elements: no [[x,y],…] found in {spec:?}");
+        std::process::exit(2);
+    }
+    Some(classic::Elements { shapes, touch: a.has("touch") })
+}
+
 fn cmd_classic(a: &Args) {
     use classic::*;
     let ((w, h), fixed) = fixed_of(a, (7, 7));
@@ -607,11 +641,12 @@ fn cmd_classic(a: &Args) {
         eprintln!("--score marginal needs walls to tune: --place walls or both");
         std::process::exit(2);
     }
+    let elements = elements_of(a);
     let o = ClassicOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())),
-        max: match a.get("build").unwrap_or(if walls && aim_top && !a.has("any") { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
+        max: match a.get("build").unwrap_or(if walls && aim_top && !a.has("any") && elements.is_none() { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
         score: match a.get("score").unwrap_or(if walls { "marginal" } else { "total" }) { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),
-        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a), any: a.has("any") };
+        move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a), any: a.has("any"), elements };
     let sink = Sink::new(a.get("out"));
     pool::search(a.threads(), seed0(a), a.num("count"), |seed| {
         let r = classic(&o, seed)?;
