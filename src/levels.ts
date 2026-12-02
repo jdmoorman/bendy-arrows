@@ -28,6 +28,31 @@ export const ALL_PACKS: LevelPack[] = [
     ],
   },
   {
+    name: 'Congruent',
+    levels: [
+      'ByUtaCF__CKQ4i0A',
+      'Byc9kTF5EZVL7l_IgA',
+      'ByVM5KF9CGPQqQA',
+      'ByY0RLG_4GJ8ABzcAA',
+      'ByRFmaPxEwgA',
+      'B0VNNBG_wKb6YFA',
+      'B0c86KCf__-E01NHytgj6AA',
+      'B0c8lzF5FoXTy1DsAA',
+      'B0U8E5G_ww_hAIA',
+      'B0Y1kjE2YCUPhAA',
+      'B0Y0sTG_xVBQburggA',
+      'B2Y93DF4AGQBxklg',
+      'B2VMRiG9CJkdJAA',
+      'B2Y1QyCH_-5UlnQGx8gA',
+      'B2dMg4QmEJn05Dm9IcA',
+      'B2c9kTG6BRyDnWNfwEA',
+      'B2c9gKCv__ilBjUGNjI2ENg',
+      'B4VFhaE9BjgMAA',
+      'B4hEo6g____6uG3sskmaGwgRoMaHAA',
+      'B4hEaAwrGCAgZQ_QkJC3AP3AAA',
+    ],
+  },
+  {
     name: 'Symmetric',
     levels: [
       'B0Y93SP6B4IA',
@@ -228,12 +253,14 @@ export const ALL_PACKS: LevelPack[] = [
     ],
   },
   {
-    name: 'Misc Classic',
+    name: 'Misc',
     draft: true,
     levels: [
+      'ByQ1ZTPCu06Q',
       'Byc9MbLIuaA',
       'ByZFIiPSz3ww',
       'B0c8pLHf819zOEiEjOA',
+      'B0UstzNZf2Nw',
     ],
   },
 ];
