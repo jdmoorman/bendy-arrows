@@ -1,13 +1,15 @@
 // Classic levels built from one palette element at a time (turned and mirrored freely):
 //   node research/element-levels/run.mjs [--palettes walls,tiles,mixed] [--shapes 5]
-//     [--sizes 6,7,8,9,10] [--tries 20] [--jobs 10] [--only ID,ID…]
+//     [--sizes 6,7,8,9,10] [--tries 20] [--jobs 10] [--only ID,ID…] [--out element-levels]
 // Each fine element gets --shapes board shapes picked at random (the same ones on a rerun) from
 // widths and heights 5 to 10, width at most height (a wide board is a tall one turned); with
 // --sizes, those square sizes instead. For each element and shape,
 // `ba classic --difficulty veryhard --build max` tries
 // --tries seeds (the builds land on every difficulty up to their best). Each build's levels go
-// to research/out/element-levels/levels.jsonl as it finishes, with the element and size; a
-// rerun skips the builds already done (research/out/element-levels/done.txt). The progress bar
+// to research/out/<--out>/levels.jsonl as it finishes, with the element and size; a rerun skips
+// the builds already done (done.txt beside it). The builds go a shape at a time: every element's
+// first shape (all palettes, smallest boards first), then every element's second, and so on, so a
+// long run stopped early still covers every element. --shapes 21 is every tall shape. The progress bar
 // prints on this shell's output. Needs research/out/palettes.json (research/palette-data.mjs)
 // and native/target/release/ba.
 import { spawn } from 'node:child_process';
@@ -16,7 +18,10 @@ import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const out = `${root}research/out/element-levels/`;
+const out = `${root}research/out/${(() => {
+  const i = process.argv.indexOf('--out');
+  return i < 0 ? 'element-levels' : process.argv[i + 1];
+})()}/`;
 mkdirSync(out, { recursive: true });
 const args = process.argv.slice(2);
 const opt = (name, def) => {
@@ -57,15 +62,14 @@ for (const pal of palettes)
     const id = idOf(pal, s);
     if (only && !only.has(id)) continue;
     // Square runs (--sizes) are marked done as `id n`, as before.
-    for (const size of sizes ?? shapesOf(id)) {
+    (sizes ?? shapesOf(id)).forEach((size, round) => {
       const key = sizes ? `${id} ${size.split('x')[0]}` : `${id} ${size}`;
-      if (!done.has(key)) todo.push({ pal, id, size, key, els: JSON.stringify(els(s)) });
-    }
+      if (!done.has(key)) todo.push({ pal, id, size, key, round, els: JSON.stringify(els(s)) });
+    });
   }
 
-// A palette at a time (walls, then tiles, then mixed), smallest boards first so results come
-// early.
-todo.sort((a, b) => palettes.indexOf(a.pal) - palettes.indexOf(b.pal) || area(a.size) - area(b.size));
+// A shape per element at a time, smallest boards first so results come early.
+todo.sort((a, b) => a.round - b.round || area(a.size) - area(b.size) || palettes.indexOf(a.pal) - palettes.indexOf(b.pal));
 const total = todo.length;
 let finished = 0;
 let levels = 0;
@@ -113,4 +117,4 @@ await Promise.all(
 clearInterval(timer);
 bar();
 if (tty) process.stdout.write('\n');
-console.log(`done: research/out/element-levels/levels.jsonl`);
+console.log(`done: ${out}levels.jsonl`);
