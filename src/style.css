@@ -2013,7 +2013,9 @@ img.icon {
 .pack-tile.dragging {
   opacity: 0.3;
 }
-.pack-ghost {
+/* The copy under the pointer (a .pack-tile too: this outranks its position: relative, else the
+   copy sits at the end of the page, lengthening it, and a scrollbar can narrow the rows). */
+.pack-tile.pack-ghost {
   position: fixed;
   left: 0;
   top: 0;
