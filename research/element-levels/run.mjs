@@ -1,11 +1,12 @@
 // Classic levels built from one palette element at a time (turned and mirrored freely):
 //   node research/element-levels/run.mjs [--palettes walls,tiles,mixed] [--shapes 5]
 //     [--sizes 6,7,8,9,10] [--tries 20] [--jobs 10] [--only ID,ID…] [--out element-levels]
+//     [--seed 1]
 // Each fine element gets --shapes board shapes picked at random (the same ones on a rerun) from
 // widths and heights 5 to 10, width at most height (a wide board is a tall one turned); with
 // --sizes, those square sizes instead. For each element and shape,
 // `ba classic --difficulty veryhard --build max` tries
-// --tries seeds (the builds land on every difficulty up to their best). Each build's levels go
+// --tries seeds from --seed (the builds land on every difficulty up to their best). Each build's levels go
 // to research/out/<--out>/levels.jsonl as it finishes, with the element and size; a rerun skips
 // the builds already done (done.txt beside it). The builds go a shape at a time: every element's
 // first shape (all palettes, smallest boards first), then every element's second, and so on, so a
@@ -32,6 +33,8 @@ const palettes = opt('palettes', 'walls,tiles,mixed').split(',');
 const sizes = opt('sizes', '') ? opt('sizes', '').split(',').map((n) => `${n}x${n}`) : null;
 const shapes = +opt('shapes', 5);
 const tries = +opt('tries', 20);
+// Builds from another first seed are their own builds (done as `id WxH sN`).
+const seed = opt('seed', '1');
 const jobs = +opt('jobs', cpus().length);
 const only = opt('only', '') ? new Set(opt('only', '').split(',')) : null;
 
@@ -63,7 +66,7 @@ for (const pal of palettes)
     if (only && !only.has(id)) continue;
     // Square runs (--sizes) are marked done as `id n`, as before.
     (sizes ?? shapesOf(id)).forEach((size, round) => {
-      const key = sizes ? `${id} ${size.split('x')[0]}` : `${id} ${size}`;
+      const key = (sizes ? `${id} ${size.split('x')[0]}` : `${id} ${size}`) + (seed === '1' ? '' : ` s${seed}`);
       if (!done.has(key)) todo.push({ pal, id, size, key, round, els: JSON.stringify(els(s)) });
     });
   }
@@ -88,7 +91,7 @@ bar();
 
 function build(job) {
   return new Promise((resolve) => {
-    const p = spawn(`${root}native/target/release/ba`, ['classic', '--size', job.size, '--difficulty', 'veryhard', '--build', 'max', '--elements', job.els, '--rotate', '--reflect', '--tries', String(tries), '--seed', '1', '--threads', '1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const p = spawn(`${root}native/target/release/ba`, ['classic', '--size', job.size, '--difficulty', 'veryhard', '--build', 'max', '--elements', job.els, '--rotate', '--reflect', '--tries', String(tries), '--seed', seed, '--threads', '1'], { stdio: ['ignore', 'pipe', 'ignore'] });
     // Each level written as soon as it's found.
     let text = '';
     p.stdout.on('data', (d) => {
