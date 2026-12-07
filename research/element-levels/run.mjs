@@ -1,7 +1,7 @@
 // Classic levels built from one palette element at a time (turned and mirrored freely):
 //   node research/element-levels/run.mjs [--palettes walls,tiles,mixed] [--shapes 5]
 //     [--sizes 6,7,8,9,10] [--tries 20] [--jobs 10] [--only ID,ID…] [--out element-levels]
-//     [--seed 1]
+//     [--seed 1] [--boards 9x9,9x12] [--pairs] [--elements-from FILE]
 // Each fine element gets --shapes board shapes picked at random (the same ones on a rerun) from
 // widths and heights 5 to 10, width at most height (a wide board is a tall one turned); with
 // --sizes, those square sizes instead. For each element and shape,
@@ -10,7 +10,12 @@
 // to research/out/<--out>/levels.jsonl as it finishes, with the element and size; a rerun skips
 // the builds already done (done.txt beside it). The builds go a shape at a time: every element's
 // first shape (all palettes, smallest boards first), then every element's second, and so on, so a
-// long run stopped early still covers every element. --shapes 21 is every tall shape. The progress bar
+// long run stopped early still covers every element. --boards gives every element those board
+// shapes (W×H, any size) instead. --pairs also builds from offset-symmetric pairs: the element
+// beside its own mirror image (`id+mirror`) and beside its half turn, set off diagonally
+// (`id+turn`), each pair placed as one element, so every copy on the board is a symmetric pair off
+// the centre. --elements-from FILE takes the element ids from a levels.jsonl (hard and very hard
+// levels only). --shapes 21 is every tall shape. The progress bar
 // prints on this shell's output. Needs research/out/palettes.json (research/palette-data.mjs)
 // and native/target/release/ba.
 import { spawn } from 'node:child_process';
@@ -36,11 +41,31 @@ const tries = +opt('tries', 20);
 // Builds from another first seed are their own builds (done as `id WxH sN`).
 const seed = opt('seed', '1');
 const jobs = +opt('jobs', cpus().length);
-const only = opt('only', '') ? new Set(opt('only', '').split(',')) : null;
+const only = opt('only', '')
+  ? new Set(opt('only', '').split(','))
+  : opt('elements-from', '')
+    ? new Set(readFileSync(opt('elements-from', ''), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.difficulty === 'hard' || l.difficulty === 'veryhard').map((l) => l.element))
+    : null;
+const boards = opt('boards', '') ? opt('boards', '').split(',') : null;
+const pairs = args.includes('--pairs');
 
 const D = JSON.parse(readFileSync(`${root}research/out/palettes.json`, 'utf8'));
 const fine = (s) => s.a === 'ok' || s.b === 'ok';
 const els = (s) => s.els ?? (s.cells ? s.cells.map(([x, y]) => [2 * x + 1, 2 * y + 1]) : s.segs.map(([a, b, c, d]) => [a + c, b + d]));
+// An element and its mirror image (left-right) side by side, or its half turn set off diagonally,
+// a tile apart; shifts are even on the doubled grid so tiles stay tiles and walls walls.
+function pair(parts, kind) {
+  const m = parts.map(([x, y]) => (kind === 'mirror' ? [-x, y] : [-x, -y]));
+  const box = (q) => [Math.min(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[0])), Math.max(...q.map((p) => p[1]))];
+  const [, ay0, ax1, ay1] = box(parts);
+  const [bx0, by0] = box(m);
+  const even = (n) => n + (((n % 2) + 2) % 2);
+  const dx = even(ax1 - bx0 + 3);
+  const dy = kind === 'mirror' ? 0 : even(ay1 - by0 + 3) - even(Math.round((ay1 - ay0) / 2));
+  const all = [...parts, ...m.map(([x, y]) => [x + dx, y + dy])];
+  const [x0, y0, x1, y1] = box(all);
+  return Math.min(x1 - x0, y1 - y0) <= 15 ? all : null;
+}
 const idOf = (pal, s) => (pal === 'mixed' ? `${s.g}-${s.id}` : `${pal[0]}${s.n}-${s.id}`);
 
 // Every tall shape, and a few of them per element, picked by a generator seeded from its id.
@@ -64,11 +89,14 @@ for (const pal of palettes)
   for (const s of D[pal].filter(fine)) {
     const id = idOf(pal, s);
     if (only && !only.has(id)) continue;
-    // Square runs (--sizes) are marked done as `id n`, as before.
-    (sizes ?? shapesOf(id)).forEach((size, round) => {
-      const key = (sizes ? `${id} ${size.split('x')[0]}` : `${id} ${size}`) + (seed === '1' ? '' : ` s${seed}`);
-      if (!done.has(key)) todo.push({ pal, id, size, key, round, els: JSON.stringify(els(s)) });
-    });
+    const kinds = [[id, els(s)]];
+    if (pairs) for (const k of ['mirror', 'turn']) if (pair(els(s), k)) kinds.push([`${id}+${k}`, pair(els(s), k)]);
+    for (const [kid, parts] of kinds)
+      // Square runs (--sizes) are marked done as `id n`, as before.
+      (boards ?? sizes ?? shapesOf(id)).forEach((size, round) => {
+        const key = (sizes && !boards ? `${kid} ${size.split('x')[0]}` : `${kid} ${size}`) + (seed === '1' ? '' : ` s${seed}`);
+        if (!done.has(key)) todo.push({ pal, id: kid, size, key, round, els: JSON.stringify(parts) });
+      });
   }
 
 // A shape per element at a time, smallest boards first so results come early.

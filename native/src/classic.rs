@@ -66,6 +66,9 @@ pub enum Score {
     Density,
     /// Points gained per line gained over the board before the clue.
     Marginal,
+    /// The board's points plus K for each line drawn: placements that draw further finish the
+    /// board in fewer clues, so it comes out sparser.
+    Progress(f64),
 }
 
 pub struct ClassicResult {
@@ -271,6 +274,7 @@ pub fn classic(o: &ClassicOpts, seed: u64) -> Option<ClassicResult> {
                     Score::Total => q_hc.points as f64,
                     Score::Density => q_hc.points as f64 / lines,
                     Score::Marginal => (q_hc.points as f64 - hc.points as f64) / (lines - st.segs.len() as f64),
+                    Score::Progress(k) => q_hc.points as f64 + k * lines,
                 }
             };
             let prefer = o.prefer.map_or(0.0, |l| prefer::score(l, &q, &q_hc.uses, &q_st));

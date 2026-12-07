@@ -19,6 +19,15 @@ function parse(file, re) {
 }
 const verdict = (v) => (v === 'ok' ? 'ok' : v.startsWith('NO(') ? v.slice(3, -1) : 'unknown');
 
+// Taken out by taste (marked disliked: still on the palette page, never built from), with the level
+// that showed each. Find a level's element with research/picker/element-of.py.
+const disliked = new Set([
+  'w6-166', // BwhEaig____8JEhEhEhEhOP_-WnQAAA
+  'w6-72', // BwhU-MgS____-ZNqLjPH2AByABnYAFAAQAAA
+  'w5-34', // Bwhc_EgSf____XGjAoNBqJP8gCgBQAP8dgBA
+]);
+const taste = (id, a, b) => (disliked.has(id) ? { a: 'disliked', b: 'disliked' } : { a, b });
+
 const walls = [];
 for (let n = 2; n <= 6; n++)
   for (const s of parse(`wall-palette-${n}.txt`, /^#(\d+) 8x8=(.*?) 10x10=(.*)$/)) {
@@ -34,6 +43,7 @@ for (let n = 2; n <= 6; n++)
     let a = verdict(s.a), b = verdict(s.b);
     // 6-197: no dead end, but its three-tile pocket opens through one tile.
     if (n === 6 && s.id === 197) a = b = 'gateway';
+    if (disliked.has(`w${n}-${s.id}`)) a = b = 'disliked';
     walls.push({ n, id: s.id, a, b, sym: wallTags(s.rows), segs });
   }
 
@@ -52,7 +62,7 @@ for (const f of readdirSync(dir).filter((f) => /^black-palette-\d-\d\.txt$/.test
     // Straight lines are left out, as with walls.
     if (cells.every((c) => c[0] === cells[0][0]) || cells.every((c) => c[1] === cells[0][1])) continue;
     const [a, b] = retry[`${n}-${s.id}`] ?? [s.a, s.b];
-    tiles.push({ n, id: s.id, a: verdict(a), b: verdict(b), sym: tileTags(s.rows), cells });
+    tiles.push({ n, id: s.id, ...taste(`t${n}-${s.id}`, verdict(a), verdict(b)), sym: tileTags(s.rows), cells });
   }
 tiles.sort((p, q) => p.n - q.n || p.id - q.id);
 
@@ -72,7 +82,7 @@ for (const f of readdirSync(dir).filter((f) => /^mixed-palette-\dw\dt-\d\.txt$/.
     const m = l.match(/^#(\d+) 8x8=(.*?) 10x10=(.*?) els=(.*)$/);
     if (!m) continue;
     const els = JSON.parse(m[4]);
-    mixed.push({ g, n: +g[0] + +g[2], id: +m[1], a: verdict(m[2]), b: verdict(m[3]), sym: mixedTags(els), els });
+    mixed.push({ g, n: +g[0] + +g[2], id: +m[1], ...taste(`${g}-${+m[1]}`, verdict(m[2]), verdict(m[3])), sym: mixedTags(els), els });
   }
 }
 mixed.sort((p, q) => (p.g < q.g ? -1 : p.g > q.g ? 1 : p.id - q.id));

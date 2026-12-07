@@ -9,7 +9,6 @@ use crate::solver::{solve, SolveOpts, Status};
 pub struct PickOpts {
     pub count: usize,
     pub max_walls: usize,
-    pub max_density: f64,
     pub min_hints: usize,
     /// Black tiles (and walls) two boards may differ by and still be cousins.
     pub cousin: usize,
@@ -73,6 +72,120 @@ fn corner_cost(rate: f64) -> f64 {
     (rate - 0.62).max(0.52 - rate).max(0.0)
 }
 
+/// How symmetric a board's clues lie, on the doubled grid (tile (2c+1, 2r+1), a wall at the
+/// midpoint of the tiles it parts), any centre or axis: the best share of clues a turn or mirror
+/// lands on clues, with its name, and the best share a shift (by whole tiles) pairs with another
+/// clue, either way.
+pub fn layout_symmetry(p: &Puzzle) -> (f64, &'static str, f64) {
+    let mut pts: Vec<(i32, i32)> = p.blocked.iter().map(|c| ((2 * (c % p.w) + 1) as i32, (2 * (c / p.w) + 1) as i32)).collect();
+    for e in p.walls.iter() {
+        let (a, b) = p.edge_cells(e);
+        pts.push(((a % p.w + b % p.w + 1) as i32, (a / p.w + b / p.w + 1) as i32));
+    }
+    let n = pts.len();
+    if n < 2 {
+        return (0.0, "", 0.0);
+    }
+    let set: FxSet<(i32, i32)> = pts.iter().copied().collect();
+    let maps: [(&str, fn((i32, i32)) -> (i32, i32)); 7] = [
+        ("turn", |(x, y)| (-x, -y)),
+        ("quarter", |(x, y)| (-y, x)),
+        ("quarter", |(x, y)| (y, -x)),
+        ("mirror", |(x, y)| (-x, y)),
+        ("mirror", |(x, y)| (x, -y)),
+        ("diagonal", |(x, y)| (y, x)),
+        ("diagonal", |(x, y)| (-y, -x)),
+    ];
+    let (mut best, mut kind) = (0usize, "");
+    for (name, m) in maps {
+        let mut tried: FxSet<(i32, i32)> = Default::default();
+        for &a in &pts {
+            let ma = m(a);
+            for &b in &pts {
+                let t = (b.0 - ma.0, b.1 - ma.1);
+                if t.0 % 2 != 0 || t.1 % 2 != 0 || !tried.insert(t) {
+                    continue;
+                }
+                let k = pts.iter().filter(|&&c| {
+                    let mc = m(c);
+                    set.contains(&(mc.0 + t.0, mc.1 + t.1))
+                }).count();
+                if k > best {
+                    (best, kind) = (k, name);
+                }
+            }
+        }
+    }
+    let mut shift = 0;
+    let mut tried: FxSet<(i32, i32)> = Default::default();
+    for &a in &pts {
+        for &b in &pts {
+            let t = (b.0 - a.0, b.1 - a.1);
+            if t == (0, 0) || t.0 % 2 != 0 || t.1 % 2 != 0 || !tried.insert(t) {
+                continue;
+            }
+            let k = pts.iter().filter(|&&c| set.contains(&(c.0 + t.0, c.1 + t.1)) || set.contains(&(c.0 - t.0, c.1 - t.1))).count();
+            shift = shift.max(k);
+        }
+    }
+    (best as f64 / n as f64, kind, shift as f64 / n as f64)
+}
+
+/// Whether the whole board, arrows included, is its own image under a turn or mirror about the
+/// board's centre. Such a level's solution is symmetric too, so half of it is copying lines across.
+pub fn board_symmetric(p: &Puzzle) -> bool {
+    use Transform::*;
+    let key = |q: &Puzzle| {
+        let mut b: Vec<usize> = q.blocked.iter().collect();
+        let mut w: Vec<usize> = q.walls.iter().collect();
+        let mut e = q.endpoints.clone();
+        b.sort();
+        w.sort();
+        e.sort();
+        (q.w, q.h, b, w, e)
+    };
+    let me = key(p);
+    let mut ts: Vec<Vec<Transform>> = vec![vec![FlipH], vec![FlipV], vec![FlipH, FlipV]];
+    if p.w == p.h {
+        ts.extend([vec![RotateLeft], vec![RotateRight], vec![RotateLeft, FlipH], vec![RotateRight, FlipH]]);
+    }
+    ts.iter().any(|t| key(&transforms(p, t)) == me)
+}
+
+/// How much of the solution copies itself: over the turns and mirrors about the board's centre
+/// that keep every clue in place, the best share of path lines whose image is a path line too.
+/// 0 when no such turn or mirror keeps the clues.
+pub fn path_symmetry(p: &Puzzle, path: &[usize]) -> f64 {
+    use Transform::*;
+    let clues = |q: &Puzzle| {
+        let mut b: Vec<usize> = q.blocked.iter().collect();
+        let mut w: Vec<usize> = q.walls.iter().collect();
+        b.sort();
+        w.sort();
+        (q.w, q.h, b, w)
+    };
+    let me = clues(p);
+    // The path drawn as walls, so the board's transforms carry it.
+    let mut drawn = Puzzle::new(p.w, p.h);
+    for &e in path {
+        drawn.walls.insert(e);
+    }
+    let mut ts: Vec<Vec<Transform>> = vec![vec![FlipH], vec![FlipV], vec![FlipH, FlipV]];
+    if p.w == p.h {
+        ts.extend([vec![RotateLeft], vec![RotateRight], vec![RotateLeft, FlipH], vec![RotateRight, FlipH]]);
+    }
+    let mut best = 0.0f64;
+    for t in &ts {
+        if clues(&transforms(p, t)) != me {
+            continue;
+        }
+        let image = transforms(&drawn, t);
+        let k = path.iter().filter(|&&e| image.walls.has(e)).count();
+        best = best.max(k as f64 / path.len() as f64);
+    }
+    best
+}
+
 /// A find rated and scored, or None if it doesn't pass the filters.
 pub fn candidate(p: &Puzzle, o: &PickOpts) -> Option<Cand> {
     let mut p = p.clone();
@@ -82,8 +195,10 @@ pub fn candidate(p: &Puzzle, o: &PickOpts) -> Option<Cand> {
     if p.walls.len() > o.max_walls {
         return None;
     }
-    let density = (p.blocked.len() + p.walls.len()) as f64 / p.n() as f64;
-    if density > o.max_density {
+    // Clues per tile, a black tile counting double a wall: no cap, a score penalty, so dense
+    // levels sink.
+    let density = (p.blocked.len() as f64 + 0.5 * p.walls.len() as f64) / p.n() as f64;
+    if board_symmetric(&p) {
         return None;
     }
     let r = solve(&p, &SolveOpts::default());
@@ -110,6 +225,11 @@ pub fn candidate(p: &Puzzle, o: &PickOpts) -> Option<Cand> {
         }
     }
     let rate = corners as f64 / lines as f64;
+    let free = crate::difficulty::free_lines(&p);
+    let (sym, sym_kind, shift) = layout_symmetry(&p);
+    // A solution that copies itself across the board's symmetry repeats its logic: a small
+    // penalty, as some of these are still liked.
+    let echo = path_symmetry(&p, &r.solutions[0]);
     // Black tiles that touch: side by side counts fully, corner to corner half.
     let touching: f64 = p
         .blocked
@@ -133,8 +253,9 @@ pub fn candidate(p: &Puzzle, o: &PickOpts) -> Option<Cand> {
     let parts = [
         ("hints", j.steps.len().min(8) as f64),
         ("corners", -20.0 * corner_cost(rate)),
-        ("density", -10.0 * density),
+        ("density", -25.0 * density),
         ("walls", -0.5 * p.walls.len() as f64),
+        ("echo", -2.0 * echo),
         ("touch", if p.blocked.is_empty() { 0.0 } else { 1.5 * touching / p.blocked.len() as f64 }),
     ];
     let score: f64 = parts.iter().map(|x| x.1).sum();
@@ -147,12 +268,20 @@ pub fn candidate(p: &Puzzle, o: &PickOpts) -> Option<Cand> {
         hints: j.steps.len(),
         score,
         facts: format!(
-            "{}×{} · {} hints ({}) · corners {:.2} · {} black {} walls · score {:.1} = {}",
+            "{}×{} · {} hints ({}) · corners {:.2} · free start {}/{} straight {} tunnel {} · layout {} {:.2} shift {:.2} echo {:.2} · {} black {} walls · score {:.1} = {}",
             q.w,
             q.h,
             j.steps.len(),
             steps.join(" "),
             rate,
+            free.opening,
+            lines,
+            free.straight,
+            free.tunnel,
+            sym_kind,
+            sym,
+            shift,
+            echo,
             p.blocked.len(),
             p.walls.len(),
             score,

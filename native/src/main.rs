@@ -79,9 +79,10 @@ fn usage() -> ! {
                        max: the dearest of --sample N clues that draw further (default 30)
                        (default with walls aiming at hard or more); either way, with walls,
                        walls are then taken off, put on or moved until it's in the band
-      --score total|density|marginal  max: what to take the most of: the board's points, points
-                       per line drawn, or points gained per line gained (default marginal with
-                       walls, which tuning needs, else total)
+      --score total|density|marginal|progress[:K]  max: what to take the most of: the board's
+                       points, points per line drawn, points gained per line gained (default
+                       marginal with walls, which tuning needs, else total), or points plus K
+                       (default 0.5) per line drawn (fewer clues, a sparser board)
       --move-budget N  wall moves tried in a tuning round when no single wall helps (default 300)
       --elements E     put on whole elements instead of single clues (--place not used, default
                        --build share, no tuning): E is a file, one element per line, or elements
@@ -100,9 +101,10 @@ fn usage() -> ! {
                        (the entrance pointing in, the exit out); --solution draws the path too
   steps [codes…]       a one-shot's points along the stroke: each hint costing points,
                        as [tiles drawn before it, rule, points]
-  pick [files…]        pick a pack from finds (codes, one per line, or on stdin)
+  pick [files…]        pick a pack from finds (codes, one per line, or on stdin); a pick's code
+                       keeps its find's difficulty
       --count N        how many (default 50)
-      --max-walls N    (default 4)    --max-density X (default 0.2)
+      --max-walls N    (default 4)
       --min-hints N    (default 3)    --cousin N      (default 4)
       --one-shot       rate them as one-shots
       --taken FILES    comma-separated lists of levels whose families are skipped
@@ -645,7 +647,7 @@ fn cmd_classic(a: &Args) {
     let elements = elements_of(a);
     let o = ClassicOpts { w, h, target, range, place, aim_top, overshoot: a.get("overshoot").map_or(1.0, |s| s.parse().unwrap_or_else(|_| usage())), pair_budget: a.get("pair-budget").map_or(25, |s| s.parse().unwrap_or_else(|_| usage())),
         max: match a.get("build").unwrap_or(if walls && aim_top && !a.has("any") && elements.is_none() { "max" } else { "share" }) { "share" => false, "max" => true, _ => usage() },
-        score: match a.get("score").unwrap_or(if walls { "marginal" } else { "total" }) { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, _ => usage() },
+        score: match a.get("score").unwrap_or(if walls { "marginal" } else { "total" }) { "total" => Score::Total, "density" => Score::Density, "marginal" => Score::Marginal, s => match s.strip_prefix("progress") { Some("") => Score::Progress(0.5), Some(k) => Score::Progress(k.strip_prefix(':').and_then(|k| k.parse().ok()).unwrap_or_else(|| usage())), None => usage() } },
         sample: a.get("sample").map_or(30, |s| s.parse().unwrap_or_else(|_| usage())),
         move_budget: a.get("move-budget").map_or(300, |s| s.parse().unwrap_or_else(|_| usage())), fixed, ends: kept_ends(a), prefer: prefer_of(a), any: a.has("any"), elements };
     let sink = Sink::new(a.get("out"));
@@ -705,7 +707,6 @@ fn cmd_pick(a: &Args) {
     let o = pick::PickOpts {
         count: a.num("count").unwrap_or(50),
         max_walls: a.num("max-walls").unwrap_or(4),
-        max_density: a.num("max-density").unwrap_or(0.2),
         min_hints: a.num("min-hints").unwrap_or(3),
         cousin: a.num("cousin").unwrap_or(4),
         one_shot: a.has("one-shot"),
@@ -715,9 +716,13 @@ fn cmd_pick(a: &Args) {
     });
     let mut keys: model::FxSet<String> = taken.iter().map(pick::key).collect();
     let mut finds = vec![];
+    // Each find's difficulty from its code, put back on its pick's code.
+    let mut rated: model::FxMap<String, u8> = Default::default();
     for c in codes_from(&a.rest) {
-        let Ok(p) = codec::decode(&c) else { continue };
-        if keys.insert(pick::key(&p)) {
+        let Ok((p, d)) = codec::decode_with_difficulty(&c) else { continue };
+        let k = pick::key(&p);
+        if keys.insert(k.clone()) {
+            rated.insert(k, d);
             finds.push(p);
         }
     }
@@ -728,7 +733,8 @@ fn cmd_pick(a: &Args) {
     let sink = Sink::new(a.get("out"));
     sink.line(&format!("# {found} finds, {ncand} candidates, {families} families not taken"));
     for c in picks {
-        sink.line(&format!("{}\t{}", c.code, c.facts));
+        let code = codec::decode(&c.code).map_or(c.code.clone(), |p| codec::encode(&p, rated.get(&pick::key(&p)).copied().unwrap_or(0)));
+        sink.line(&format!("{}\t{}", code, c.facts));
     }
 }
 
