@@ -1,4 +1,4 @@
-//! `ba`: native solver, rater and generators for Bendy Arrows.
+//! `ba`: native solver, rater and generators for Bendy Arrow.
 
 mod pool;
 

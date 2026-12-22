@@ -82,7 +82,7 @@ export function openShareSheet(opts: { puzzle: Puzzle; code?: string; name?: str
   shareBtn.addEventListener('click', async () => {
     if (canNativeShare) {
       try {
-        await navigator.share({ title: opts.name || 'BendyArrows puzzle', url });
+        await navigator.share({ title: opts.name || 'Bendy Arrow puzzle', url });
         return;
       } catch (err) {
         if ((err as Error).name === 'AbortError') return;

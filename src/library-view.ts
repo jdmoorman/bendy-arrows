@@ -144,7 +144,7 @@ export class LibraryView {
       update();
     });
     const exportEntries = (entries: LibraryEntry[]) => {
-      downloadText(`bendy-arrows-puzzles-${dateKey()}.txt`, exportText(entries, location.href));
+      downloadText(`bendy-arrow-puzzles-${dateKey()}.txt`, exportText(entries, location.href));
       toast(`Exported ${entries.length} puzzle${entries.length === 1 ? '' : 's'}.`);
       sheet.close();
     };

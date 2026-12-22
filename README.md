@@ -1,4 +1,4 @@
-# BendyArrows
+# Bendy Arrow
 
 Bend the arrow through every tile of the grid, from its tail to its head.
 

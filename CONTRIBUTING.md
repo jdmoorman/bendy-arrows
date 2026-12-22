@@ -1,4 +1,4 @@
-# Contributing to Bendy Arrows
+# Contributing to Bendy Arrow
 
 Thanks for your interest in helping out! Bug reports, feature ideas, new levels and code changes are all welcome.
 

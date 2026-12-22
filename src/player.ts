@@ -50,7 +50,7 @@ type Tab = 'play' | 'levels';
 const app = document.getElementById('app')!;
 app.innerHTML = `
   <header class="app-header">
-    <h1 class="app-title">BendyArrows</h1>
+    <h1 class="app-title">Bendy Arrow</h1>
     <button class="btn labelled" data-act="exit" title="Exit to the levels">${ICONS.exit}<span>Exit</span></button>
     <button class="btn labelled touch-only" data-act="share" title="Share or open a puzzle">${ICONS.share}<span>Share</span></button>
     <button class="btn labelled" data-act="settings">${ICONS.settings}<span>Settings</span></button>
@@ -136,7 +136,7 @@ function title(short = false): string {
 /** The header: the level's name and difficulty while playing, else the app's name. */
 function showTitle(short = false, stacked = false) {
   titleEl.classList.toggle('stacked', stacked);
-  titleEl.textContent = tab === 'play' ? title(short) : 'BendyArrows';
+  titleEl.textContent = tab === 'play' ? title(short) : 'Bendy Arrow';
   titleEl.title = tab === 'play' && short ? title() : '';
   // Shortened, the name is shown as "S. 7" but read out in full.
   if (tab === 'play' && short) {

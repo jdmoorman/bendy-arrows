@@ -43,7 +43,7 @@ type Tab = 'play' | 'edit' | 'library' | 'packs';
 const app = document.getElementById('app')!;
 app.innerHTML = `
   <header class="app-header">
-    <h1 class="app-title">BendyArrows</h1>
+    <h1 class="app-title">Bendy Arrow</h1>
     <div class="segmented tabs" role="tablist" aria-label="Mode">
       <button class="seg-btn" role="tab" data-tab="play">Play</button>
       <button class="seg-btn" role="tab" data-tab="edit">Create</button>
@@ -156,7 +156,7 @@ function loadPuzzle(p: Puzzle, meta: LoadMeta = {}, startTab: Tab = 'play') {
 }
 
 function updateHeader() {
-  titleEl.textContent = unnamed ? 'New puzzle' : (puzzleName ?? 'BendyArrows');
+  titleEl.textContent = unnamed ? 'New puzzle' : (puzzleName ?? 'Bendy Arrow');
   const code = encodePuzzle(playing);
   const hash = `#p=${code}`;
   if (location.hash !== hash) history.replaceState(history.state, '', hash);

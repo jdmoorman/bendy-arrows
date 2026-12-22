@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-BendyArrows' code is under the [MIT License](LICENSE). This file covers the parts that come from elsewhere.
+Bendy Arrow's code is under the [MIT License](LICENSE). This file covers the parts that come from elsewhere.
 
 ## Lucide icons
 
