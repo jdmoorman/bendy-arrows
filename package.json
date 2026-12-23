@@ -13,7 +13,8 @@
     "research": "vitest run --config research/vitest.config.ts",
     "rate-levels": "vitest run --config scripts/vitest.config.ts rate-levels",
     "build:wasm": "cd native && cargo build --release --lib --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/bendy_native.wasm ../src/wasm/builder.wasm",
-    "capture": "node scripts/capture.mjs"
+    "capture": "node scripts/capture.mjs",
+    "demo": "node scripts/generate-demo.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.65.1",

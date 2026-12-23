@@ -1,0 +1,495 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 26 560 376" width="560" height="376" role="img" aria-label="Solving a Bendy Arrow level: the path is drawn from tail to head, then the arrow pulls in and spins into a check mark">
+  <style><![CDATA[
+  svg { display: block; }
+  .bg { fill: #f2f3f5; }
+
+  .tile {
+    fill: #ffffff;
+    animation: tile-tint 5.8s linear infinite;
+  }
+  .tile.alt {
+    fill: #e3e6ec;
+    animation: tile-alt-tint 5.8s linear infinite;
+  }
+  .grid-line {
+    stroke: #c4c9d2;
+    stroke-width: 2;
+    animation: grid-tint 5.8s linear infinite;
+  }
+  .wall {
+    stroke: #000000;
+    stroke-width: 12;
+    stroke-linecap: round;
+    animation: wall-tint 5.8s linear infinite;
+  }
+  .outer {
+    fill: none;
+    stroke: #000000;
+    stroke-width: 8;
+    animation: wall-tint 5.8s linear infinite;
+  }
+
+  .seg-edge {
+    fill: none;
+    stroke-width: 28;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .seg {
+    fill: none;
+    stroke-width: 22;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .head-edge {
+    stroke-width: 10;
+    stroke-linejoin: round;
+  }
+  .head-fill {
+    stroke-width: 4;
+    stroke-linejoin: round;
+  }
+
+  /* Gold colours for pull-in and spin layers */
+  .gold-edge { stroke: #a16207; fill: #a16207; }
+  .gold-fill { stroke: #facc15; fill: #facc15; }
+  .gold-line-edge { stroke: #a16207; }
+  .gold-line-fill { stroke: #facc15; }
+
+  /* Phase 1-2: purple static stubs and smoothly growing path */
+  .static-layer {
+    animation: static-vis 5.8s step-end infinite;
+  }
+  .stubs-fade {
+    animation: stubs-in 5.8s ease-out infinite;
+  }
+  .purple-line-edge { stroke: #6a46c9; }
+  .purple-line-fill { stroke: #9b7cf0; }
+  .purple-poly-edge { fill: #6a46c9; stroke: #6a46c9; }
+  .purple-poly-fill { fill: #9b7cf0; stroke: #9b7cf0; }
+
+  .draw-vis {
+    animation: draw-vis 5.8s step-end infinite;
+  }
+  .draw-stroke {
+    stroke-dasharray: 1100;
+    stroke-dashoffset: 1100;
+    animation: draw-progress 5.8s step-end infinite;
+  }
+
+  /* Phase 3-4: gold solved arrow (holds 300ms, then pulls in along the solution path) */
+  .pull-layer {
+    opacity: 0;
+    animation: pull-vis 5.8s step-end infinite;
+  }
+  .pull-body {
+    stroke-dasharray: 1260 2000;
+    stroke-dashoffset: 0;
+    animation: pull-body 5.8s linear infinite;
+  }
+  .pull-tail {
+    transform-origin: 0px 0px;
+    transform: translate(30px, 314px) rotate(0deg);
+    animation: pull-tail 5.8s linear infinite;
+  }
+  .pull-head {
+    transform-origin: 0px 0px;
+    transform: translate(490px, 114px) rotate(0deg);
+    animation: pull-head 5.8s linear infinite;
+  }
+
+  /* Phase 5-7: spinning arrow into settled check mark and smooth dissolve on restart */
+  .spin-layer {
+    opacity: 0;
+    animation: spin-vis 5.8s step-end infinite;
+  }
+  .spin-fade {
+    transform-origin: 234.85px 287.44px;
+    animation: spin-fade 5.8s ease-in-out infinite;
+  }
+  .spin-pos {
+    transform-origin: 0px 0px;
+    transform: translate(245.5px, 307.5px);
+    animation: spin-pos 5.8s linear infinite;
+  }
+  .spin-rot {
+    transform-origin: 0px 0px;
+    transform: rotate(415deg);
+    animation: spin-rot 5.8s linear infinite;
+  }
+  .spin-v {
+    transform-origin: 0px 0px;
+    transform: translate(-12.74px, 29.53px);
+    animation: spin-v 5.8s linear infinite;
+  }
+  .spin-head-arm {
+    stroke-dasharray: 150;
+    stroke-dashoffset: 60;
+    animation: spin-head-arm 5.8s linear infinite;
+  }
+  .spin-head-poly {
+    transform-origin: 0px 0px;
+    transform: translate(90px, 0px);
+    animation: spin-head-poly 5.8s linear infinite;
+  }
+  .spin-tail-rot {
+    transform-origin: 0px 0px;
+    transform: rotate(-145deg);
+    animation: spin-tail-rot 5.8s linear infinite;
+  }
+  .spin-tail-arm {
+    stroke-dasharray: 67.5;
+    stroke-dashoffset: 27.5;
+    animation: spin-tail-arm 5.8s linear infinite;
+  }
+  .spin-tail-poly {
+    transform-origin: 0px 0px;
+    transform: translate(40px, 0px) rotate(180deg);
+    animation: spin-tail-poly 5.8s linear infinite;
+  }
+
+  /* ---- Board celebration tint and smooth reset ---- */
+  @keyframes tile-tint {
+    0%, 49.3448% { fill: #ffffff; animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 88.2759% { fill: #fdeba1; animation-timing-function: ease-in-out; }
+    98.2759%, 100% { fill: #ffffff; }
+  }
+  @keyframes tile-alt-tint {
+    0%, 49.3448% { fill: #e3e6ec; animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 88.2759% { fill: #fdeba1; animation-timing-function: ease-in-out; }
+    98.2759%, 100% { fill: #e3e6ec; }
+  }
+  @keyframes grid-tint {
+    0%, 49.3448% { stroke: #c4c9d2; animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 88.2759% { stroke: #b49b77; animation-timing-function: ease-in-out; }
+    98.2759%, 100% { stroke: #c4c9d2; }
+  }
+  @keyframes wall-tint {
+    0%, 49.3448% { stroke: #000000; animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 88.2759% { stroke: #482c03; animation-timing-function: ease-in-out; }
+    98.2759%, 100% { stroke: #000000; }
+  }
+
+  /* ---- Visibility switches ---- */
+  @keyframes static-vis {
+    0% { opacity: 1; }
+    29.3103% { opacity: 0; }
+    92.7586% { opacity: 1; }
+    100% { opacity: 1; }
+  }
+  @keyframes stubs-in {
+    0%, 29.3103% { opacity: 1; }
+    92.7586% { opacity: 0; animation-timing-function: ease-out; }
+    99.3103%, 100% { opacity: 1; }
+  }
+  @keyframes draw-vis {
+    0% { opacity: 0; }
+    10.3448% { opacity: 1; }
+    29.3103% { opacity: 0; }
+    100% { opacity: 0; }
+  }
+
+  /* ---- Phase 2: segment-by-segment path drawing (110ms per tile) ---- */
+  @keyframes draw-progress {
+    0% { stroke-dashoffset: 1100; }
+    10.3448% { stroke-dashoffset: 1000; }
+    12.2414% { stroke-dashoffset: 900; }
+    14.1379% { stroke-dashoffset: 800; }
+    16.0345% { stroke-dashoffset: 700; }
+    17.9310% { stroke-dashoffset: 600; }
+    19.8276% { stroke-dashoffset: 500; }
+    21.7241% { stroke-dashoffset: 400; }
+    23.6207% { stroke-dashoffset: 300; }
+    25.5172% { stroke-dashoffset: 200; }
+    27.4138% { stroke-dashoffset: 100; }
+    29.3103%, 100% { stroke-dashoffset: 0; }
+  }
+
+  /* ---- Phase 3-4: gold solved hold and pull-in ---- */
+  @keyframes pull-vis {
+    0% { opacity: 0; }
+    29.3103% { opacity: 1; }
+    49.3448% { opacity: 0; }
+    100% { opacity: 0; }
+  }
+  @keyframes pull-body {
+    0%, 34.4828% {
+      stroke-dasharray: 1260 2000;
+      stroke-dashoffset: 0;
+      animation-timing-function: cubic-bezier(0.3333, 0, 0.6667, 0.3333);
+    }
+    49.3448%, 100% {
+      stroke-dasharray: 130 2000;
+      stroke-dashoffset: -544;
+    }
+  }
+  @keyframes pull-tail {
+    0% { transform: translate(30px, 314px) rotate(0deg); }
+  34.4828% { transform: translate(30px, 314px) rotate(0deg); }
+  34.7924% { transform: translate(30.24px, 314px) rotate(0deg); }
+  35.1020% { transform: translate(30.94px, 314px) rotate(0deg); }
+  35.4116% { transform: translate(32.13px, 314px) rotate(0deg); }
+  35.7213% { transform: translate(33.78px, 314px) rotate(0deg); }
+  36.0309% { transform: translate(35.9px, 314px) rotate(0deg); }
+  36.3405% { transform: translate(38.5px, 314px) rotate(0deg); }
+  36.6501% { transform: translate(41.57px, 314px) rotate(0deg); }
+  36.9598% { transform: translate(45.11px, 314px) rotate(0deg); }
+  37.2694% { transform: translate(49.13px, 314px) rotate(0deg); }
+  37.5790% { transform: translate(53.61px, 314px) rotate(0deg); }
+  37.8886% { transform: translate(58.57px, 314px) rotate(0deg); }
+  38.1983% { transform: translate(64px, 314px) rotate(0deg); }
+  38.5079% { transform: translate(69.9px, 314px) rotate(0deg); }
+  38.8175% { transform: translate(76.28px, 314px) rotate(0deg); }
+  39.1272% { transform: translate(83.13px, 314px) rotate(0deg); }
+  39.4368% { transform: translate(90.44px, 314px) rotate(0deg); }
+  39.7464% { transform: translate(98.24px, 314px) rotate(0deg); }
+  40.0560% { transform: translate(106.5px, 314px) rotate(0deg); }
+  40.2634% { transform: translate(112.3px, 314px) rotate(0deg); }
+  40.3228% { transform: translate(114px, 314px) rotate(-90deg); }
+  40.3657% { transform: translate(114px, 312.76px) rotate(-90deg); }
+  40.3823% { transform: translate(114px, 312.28px) rotate(-90deg); }
+  40.6753% { transform: translate(114px, 303.56px) rotate(-90deg); }
+  40.9849% { transform: translate(114px, 293.88px) rotate(-90deg); }
+  41.2945% { transform: translate(114px, 283.72px) rotate(-90deg); }
+  41.6042% { transform: translate(114px, 273.1px) rotate(-90deg); }
+  41.9138% { transform: translate(114px, 262px) rotate(-90deg); }
+  42.2234% { transform: translate(114px, 250.43px) rotate(-90deg); }
+  42.5330% { transform: translate(114px, 238.39px) rotate(-90deg); }
+  42.8427% { transform: translate(114px, 225.88px) rotate(-90deg); }
+  43.0668% { transform: translate(114px, 216.52px) rotate(-90deg); }
+  43.1262% { transform: translate(114px, 214px) rotate(-90deg); }
+  43.1523% { transform: translate(114px, 212.89px) rotate(-90deg); }
+  43.1857% { transform: translate(114px, 211.46px) rotate(-90deg); }
+  43.4619% { transform: translate(114px, 199.43px) rotate(-90deg); }
+  43.7716% { transform: translate(114px, 185.5px) rotate(-90deg); }
+  44.0812% { transform: translate(114px, 171.1px) rotate(-90deg); }
+  44.3908% { transform: translate(114px, 156.22px) rotate(-90deg); }
+  44.7004% { transform: translate(114px, 140.88px) rotate(-90deg); }
+  45.0101% { transform: translate(114px, 125.06px) rotate(-90deg); }
+  45.1617% { transform: translate(114px, 117.14px) rotate(-90deg); }
+  45.2211% { transform: translate(114px, 114px) rotate(0deg); }
+  45.2806% { transform: translate(117.15px, 114px) rotate(0deg); }
+  45.3197% { transform: translate(119.24px, 114px) rotate(0deg); }
+  45.6293% { transform: translate(136px, 114px) rotate(0deg); }
+  45.9389% { transform: translate(153.24px, 114px) rotate(0deg); }
+  46.2486% { transform: translate(170.94px, 114px) rotate(0deg); }
+  46.5582% { transform: translate(189.13px, 114px) rotate(0deg); }
+  46.8678% { transform: translate(207.78px, 114px) rotate(0deg); }
+  46.9099% { transform: translate(210.35px, 114px) rotate(0deg); }
+  46.9694% { transform: translate(214px, 114px) rotate(90deg); }
+  47.0288% { transform: translate(214px, 117.67px) rotate(90deg); }
+  47.1774% { transform: translate(214px, 126.9px) rotate(90deg); }
+  47.4871% { transform: translate(214px, 146.5px) rotate(90deg); }
+  47.7967% { transform: translate(214px, 166.57px) rotate(90deg); }
+  48.1063% { transform: translate(214px, 187.11px) rotate(90deg); }
+  48.4159% { transform: translate(214px, 208.13px) rotate(90deg); }
+  48.4418% { transform: translate(214px, 209.9px) rotate(90deg); }
+  48.5013% { transform: translate(214px, 214px) rotate(90deg); }
+  48.5607% { transform: translate(214px, 218.11px) rotate(90deg); }
+  48.7256% { transform: translate(214px, 229.61px) rotate(90deg); }
+  49.0352% { transform: translate(214px, 251.57px) rotate(90deg); }
+  49.3448% { transform: translate(214px, 274px) rotate(90deg); }
+    100% { transform: translate(214px, 274px) rotate(90deg); }
+  }
+  @keyframes pull-head {
+    0% { transform: translate(490px, 114px) rotate(0deg); }
+  34.4828% { transform: translate(490px, 114px) rotate(0deg); }
+  34.7924% { transform: translate(489.75px, 114px) rotate(0deg); }
+  35.1020% { transform: translate(488.98px, 114px) rotate(0deg); }
+  35.4116% { transform: translate(487.71px, 114px) rotate(0deg); }
+  35.7213% { transform: translate(485.93px, 114px) rotate(0deg); }
+  36.0309% { transform: translate(483.64px, 114px) rotate(0deg); }
+  36.3405% { transform: translate(480.84px, 114px) rotate(0deg); }
+  36.6501% { transform: translate(477.54px, 114px) rotate(0deg); }
+  36.9598% { transform: translate(473.72px, 114px) rotate(0deg); }
+  37.2694% { transform: translate(469.4px, 114px) rotate(0deg); }
+  37.5790% { transform: translate(464.57px, 114px) rotate(0deg); }
+  37.8886% { transform: translate(459.22px, 114px) rotate(0deg); }
+  38.1983% { transform: translate(453.38px, 114px) rotate(0deg); }
+  38.5079% { transform: translate(447.02px, 114px) rotate(0deg); }
+  38.8175% { transform: translate(440.15px, 114px) rotate(0deg); }
+  39.1272% { transform: translate(432.77px, 114px) rotate(0deg); }
+  39.4368% { transform: translate(424.89px, 114px) rotate(0deg); }
+  39.7464% { transform: translate(416.5px, 114px) rotate(0deg); }
+  39.7756% { transform: translate(415.68px, 114px) rotate(0deg); }
+  39.8350% { transform: translate(414px, 114px) rotate(0deg); }
+  39.8945% { transform: translate(412.3px, 114px) rotate(0deg); }
+  40.0560% { transform: translate(407.59px, 114px) rotate(0deg); }
+  40.3657% { transform: translate(398.18px, 114px) rotate(0deg); }
+  40.6753% { transform: translate(388.26px, 114px) rotate(0deg); }
+  40.9849% { transform: translate(377.84px, 114px) rotate(0deg); }
+  41.2945% { transform: translate(366.9px, 114px) rotate(0deg); }
+  41.6042% { transform: translate(355.45px, 114px) rotate(0deg); }
+  41.9138% { transform: translate(343.5px, 114px) rotate(0deg); }
+  42.2234% { transform: translate(331.04px, 114px) rotate(0deg); }
+  42.5330% { transform: translate(318.07px, 114px) rotate(0deg); }
+  42.5682% { transform: translate(316.56px, 114px) rotate(0deg); }
+  42.6277% { transform: translate(314px, 114px) rotate(-90deg); }
+  42.6871% { transform: translate(314px, 116.58px) rotate(-90deg); }
+  42.8427% { transform: translate(314px, 123.41px) rotate(-90deg); }
+  43.1523% { transform: translate(314px, 137.4px) rotate(-90deg); }
+  43.4619% { transform: translate(314px, 151.9px) rotate(-90deg); }
+  43.7716% { transform: translate(314px, 166.91px) rotate(-90deg); }
+  44.0812% { transform: translate(314px, 182.42px) rotate(-90deg); }
+  44.3908% { transform: translate(314px, 198.44px) rotate(-90deg); }
+  44.6230% { transform: translate(314px, 210.79px) rotate(-90deg); }
+  44.6824% { transform: translate(314px, 214px) rotate(-180deg); }
+  44.7004% { transform: translate(314.98px, 214px) rotate(-180deg); }
+  44.7419% { transform: translate(317.23px, 214px) rotate(-180deg); }
+  45.0101% { transform: translate(332.02px, 214px) rotate(-180deg); }
+  45.3197% { transform: translate(349.57px, 214px) rotate(-180deg); }
+  45.6293% { transform: translate(367.63px, 214px) rotate(-180deg); }
+  45.9389% { transform: translate(386.19px, 214px) rotate(-180deg); }
+  46.2486% { transform: translate(405.27px, 214px) rotate(-180deg); }
+  46.3282% { transform: translate(410.25px, 214px) rotate(-180deg); }
+  46.3876% { transform: translate(414px, 214px) rotate(-90deg); }
+  46.4471% { transform: translate(414px, 217.76px) rotate(-90deg); }
+  46.5582% { transform: translate(414px, 224.85px) rotate(-90deg); }
+  46.8678% { transform: translate(414px, 244.94px) rotate(-90deg); }
+  47.1774% { transform: translate(414px, 265.55px) rotate(-90deg); }
+  47.4871% { transform: translate(414px, 286.66px) rotate(-90deg); }
+  47.7967% { transform: translate(414px, 308.28px) rotate(-90deg); }
+  47.8180% { transform: translate(414px, 309.78px) rotate(-90deg); }
+  47.8775% { transform: translate(414px, 314px) rotate(0deg); }
+  47.9369% { transform: translate(409.77px, 314px) rotate(0deg); }
+  48.1063% { transform: translate(397.6px, 314px) rotate(0deg); }
+  48.4159% { transform: translate(374.96px, 314px) rotate(0deg); }
+  48.7256% { transform: translate(351.82px, 314px) rotate(0deg); }
+  49.0352% { transform: translate(328.16px, 314px) rotate(0deg); }
+  49.1580% { transform: translate(318.64px, 314px) rotate(0deg); }
+  49.2175% { transform: translate(314px, 314px) rotate(0deg); }
+  49.2769% { transform: translate(309.34px, 314px) rotate(0deg); }
+  49.3448% { transform: translate(304px, 314px) rotate(0deg); }
+    100% { transform: translate(304px, 314px) rotate(0deg); }
+  }
+
+  /* ---- Phase 5-7: spin into check mark and gentle dissolve on restart ---- */
+  @keyframes spin-vis {
+    0% { opacity: 0; }
+    49.3448% { opacity: 1; }
+    93.7931% { opacity: 0; }
+    100% { opacity: 0; }
+  }
+  @keyframes spin-fade {
+    0%, 87.2759% { opacity: 1; transform: scale(1); }
+    93.4483%, 100% { opacity: 0; transform: scale(0.86); }
+  }
+  @keyframes spin-pos {
+    0%, 49.3448% { transform: translate(245.5px, 307.5px); animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 100% { transform: translate(257.2px, 236.68px); }
+  }
+  @keyframes spin-rot {
+    0%, 49.3448% { transform: rotate(415deg); animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 100% { transform: rotate(0deg); }
+  }
+  @keyframes spin-v {
+    0%, 49.3448% { transform: translate(-12.74px, 29.53px); animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 100% { transform: translate(-22.35px, 50.76px); }
+  }
+  @keyframes spin-head-arm {
+    0%, 49.3448% { stroke-dashoffset: 60; animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 100% { stroke-dashoffset: 0; }
+  }
+  @keyframes spin-head-poly {
+    0%, 49.3448% { transform: translate(90px, 0px); animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 100% { transform: translate(150px, 0px); }
+  }
+  @keyframes spin-tail-rot {
+    0%, 49.3448% { transform: rotate(-145deg); animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 100% { transform: rotate(-135deg); }
+  }
+  @keyframes spin-tail-arm {
+    0%, 49.3448% { stroke-dashoffset: 27.5; animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 100% { stroke-dashoffset: 0; }
+  }
+  @keyframes spin-tail-poly {
+    0%, 49.3448% { transform: translate(40px, 0px) rotate(180deg); animation-timing-function: cubic-bezier(0.3333, 1, 0.6667, 1); }
+    66.5862%, 100% { transform: translate(67.5px, 0px) rotate(180deg); }
+  }
+]]></style>
+  <defs>
+    <clipPath id="grid-clip"><rect x="64" y="64" width="400" height="300"/></clipPath>
+  </defs>
+  <rect class="bg" x="-16" y="26" width="560" height="376"/>
+  <g class="tiles">
+    <rect class="tile" x="64" y="64" width="100" height="100"/>
+    <rect class="tile alt" x="164" y="64" width="100" height="100"/>
+    <rect class="tile" x="264" y="64" width="100" height="100"/>
+    <rect class="tile alt" x="364" y="64" width="100" height="100"/>
+    <rect class="tile alt" x="64" y="164" width="100" height="100"/>
+    <rect class="tile" x="164" y="164" width="100" height="100"/>
+    <rect class="tile alt" x="264" y="164" width="100" height="100"/>
+    <rect class="tile" x="364" y="164" width="100" height="100"/>
+    <rect class="tile" x="64" y="264" width="100" height="100"/>
+    <rect class="tile alt" x="164" y="264" width="100" height="100"/>
+    <rect class="tile" x="264" y="264" width="100" height="100"/>
+    <rect class="tile alt" x="364" y="264" width="100" height="100"/>
+  </g>
+  <g class="grid">
+    <line class="grid-line" x1="164" y1="64" x2="164" y2="364"/>
+    <line class="grid-line" x1="264" y1="64" x2="264" y2="364"/>
+    <line class="grid-line" x1="364" y1="64" x2="364" y2="364"/>
+    <line class="grid-line" x1="64" y1="164" x2="464" y2="164"/>
+    <line class="grid-line" x1="64" y1="264" x2="464" y2="264"/>
+  </g>
+  <g class="walls" clip-path="url(#grid-clip)">
+    <line class="wall" x1="264" y1="64" x2="264" y2="164"/>
+  </g>
+  <rect class="outer" x="64" y="64" width="400" height="300" rx="4"/>
+
+  <!-- Phases 1–2: purple end stubs and smoothly drawn solution path -->
+  <g class="static-layer">
+    <g class="stubs-fade">
+      <path class="seg-edge purple-line-edge" d="M114 314L30 314"/>
+      <polygon class="head-edge purple-poly-edge" transform="translate(30 314)" points="20,0 6,24 -22,24 -10,0 -22,-24 6,-24"/>
+      <path class="seg-edge purple-line-edge" d="M414 114L490 114"/>
+      <polygon class="head-edge purple-poly-edge" transform="translate(490 114)" points="32,0 -2,29 -2,-29"/>
+      <g class="draw-vis">
+        <path class="seg-edge purple-line-edge draw-stroke" d="M114 314L114 214L114 114L214 114L214 214L214 314L314 314L414 314L414 214L314 214L314 114L414 114"/>
+        <path class="seg purple-line-fill draw-stroke" d="M114 314L114 214L114 114L214 114L214 214L214 314L314 314L414 314L414 214L314 214L314 114L414 114"/>
+      </g>
+      <path class="seg purple-line-fill" d="M114 314L30 314"/>
+      <polygon class="head-fill purple-poly-fill" transform="translate(30 314)" points="20,0 6,24 -22,24 -10,0 -22,-24 6,-24"/>
+      <path class="seg purple-line-fill" d="M414 114L490 114"/>
+      <polygon class="head-fill purple-poly-fill" transform="translate(490 114)" points="32,0 -2,29 -2,-29"/>
+    </g>
+  </g>
+
+  <!-- Phases 3–4: solved gold arrow holds briefly, then pulls in toward the pivot corner -->
+  <g class="pull-layer">
+    <path class="seg-edge gold-line-edge pull-body" d="M30 314L114 314L114 214L114 114L214 114L214 214L214 314L314 314L414 314L414 214L314 214L314 114L414 114L490 114"/>
+    <polygon class="head-edge gold-edge pull-tail" points="20,0 6,24 -22,24 -10,0 -22,-24 6,-24"/>
+    <polygon class="head-edge gold-edge pull-head" points="32,0 -2,29 -2,-29"/>
+    <path class="seg gold-line-fill pull-body" d="M30 314L114 314L114 214L114 114L214 114L214 214L214 314L314 314L414 314L414 214L314 214L314 114L414 114L490 114"/>
+    <polygon class="head-fill gold-fill pull-tail" points="20,0 6,24 -22,24 -10,0 -22,-24 6,-24"/>
+    <polygon class="head-fill gold-fill pull-head" points="32,0 -2,29 -2,-29"/>
+  </g>
+
+  <!-- Phases 5–7: arrow spins into check mark, holds, then dissolves smoothly -->
+  <g class="spin-layer">
+    <g class="spin-fade">
+      <g class="spin-pos">
+        <g class="spin-rot">
+          <g class="spin-v">
+          <g transform="rotate(-55)">
+            <path class="seg-edge gold-line-edge spin-head-arm" d="M0 0L150 0"/>
+            <polygon class="head-edge gold-edge spin-head-poly" points="32,0 -2,29 -2,-29"/>
+          </g>
+          <g class="spin-tail-rot">
+            <path class="seg-edge gold-line-edge spin-tail-arm" d="M0 0L67.5 0"/>
+            <polygon class="head-edge gold-edge spin-tail-poly" points="20,0 6,24 -22,24 -10,0 -22,-24 6,-24"/>
+          </g>
+          <g transform="rotate(-55)">
+            <path class="seg gold-line-fill spin-head-arm" d="M0 0L150 0"/>
+            <polygon class="head-fill gold-fill spin-head-poly" points="32,0 -2,29 -2,-29"/>
+          </g>
+          <g class="spin-tail-rot">
+            <path class="seg gold-line-fill spin-tail-arm" d="M0 0L67.5 0"/>
+            <polygon class="head-fill gold-fill spin-tail-poly" points="20,0 6,24 -22,24 -10,0 -22,-24 6,-24"/>
+          </g>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

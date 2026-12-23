@@ -4,7 +4,11 @@ Bend the arrow through every tile of the grid, from its tail to its head.
 
 **Play it at [https://jacob.moorman.me/bendy-arrows/](https://jacob.moorman.me/bendy-arrows/).**
 
-![Solving a level: the path is drawn, then the arrow pulls in and spins into a check mark](docs/solve-light.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/solve-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/solve-light.svg" />
+  <img alt="Solving a level: the path is drawn, then the arrow pulls in and spins into a check mark" src="docs/solve-light.svg" width="540" />
+</picture>
 
 ## How to Play
 
